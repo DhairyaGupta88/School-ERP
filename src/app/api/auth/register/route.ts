@@ -11,7 +11,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Passwords do not match.' }, { status: 400 });
     }
 
-    const result = registerUserAccount({
+    const result = await registerUserAccount({
       userId: String(body.userId || ''),
       password,
       fullName: String(body.fullName || ''),
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: result.error }, { status: 400 });
     }
 
-    const token = createSessionToken(result.user);
+    const token = await createSessionToken(result.user);
     const res = NextResponse.json({ success: true, user: result.user });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,

@@ -11,7 +11,7 @@ export async function GET(req: Request) {
     }
     const { searchParams } = new URL(req.url);
     const schoolIdParam = searchParams.get('schoolId');
-    const db = readDb();
+    const db = await readDb();
 
     const activeSchoolId = schoolIdParam || db.activeSchoolId;
     const school = db.schools.find(s => s.id === activeSchoolId) || db.schools[0];

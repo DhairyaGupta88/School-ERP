@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
 import path from 'path';
-import { getUploadsDir } from '@/lib/db';
+import { saveUploadFile, readUploadFile } from '@/lib/db';
 import { getCurrentSessionUser } from '@/lib/auth';
 
 const MIME_TYPES: Record<string, string> = {
@@ -32,10 +31,8 @@ export async function POST(req: Request) {
     const ext = path.extname(file.name).toLowerCase() || '.png';
     const safeExt = MIME_TYPES[ext] ? ext : '.png';
     const filename = `img-${Date.now()}-${Math.floor(Math.random() * 10000)}${safeExt}`;
-    const uploadsDir = getUploadsDir();
-    const filepath = path.join(uploadsDir, filename);
 
-    fs.writeFileSync(filepath, buffer);
+    await saveUploadFile(filename, buffer);
 
     return NextResponse.json({
       success: true,
@@ -59,20 +56,17 @@ export async function GET(req: Request) {
       return new NextResponse('Missing file parameter', { status: 400 });
     }
 
-    // Prevent path traversal
     const safeName = path.basename(filename);
-    const uploadsDir = getUploadsDir();
-    const filepath = path.join(uploadsDir, safeName);
+    const buffer = await readUploadFile(safeName);
 
-    if (!fs.existsSync(filepath)) {
+    if (!buffer) {
       return new NextResponse('File not found', { status: 404 });
     }
 
-    const buffer = fs.readFileSync(filepath);
     const ext = path.extname(safeName).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
-    return new NextResponse(buffer, {
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': contentType,
@@ -80,6 +74,7 @@ export async function GET(req: Request) {
       }
     });
   } catch (error) {
-    return new NextResponse('Error reading file', { status: 500 });
+    console.error('Serve upload error:', error);
+    return new NextResponse('Error loading file', { status: 500 });
   }
 }

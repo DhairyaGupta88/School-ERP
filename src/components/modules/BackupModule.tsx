@@ -1,12 +1,58 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { useErp } from '@/context/ErpContext';
-import { FileSpreadsheet, Download, Upload, HardDrive, FileText, Database } from 'lucide-react';
+import { FileSpreadsheet, Download, Upload, HardDrive, FileText, Database, Cloud, RefreshCw, CheckCircle2 } from 'lucide-react';
 
 export function BackupModule() {
   const { activeSchool, schoolClasses, schoolStudents, schoolAttendance, schoolFees, restoreDatabase, showToast, lastSavedAt } = useErp();
   const restoreInputRef = useRef<HTMLInputElement>(null);
+  const [syncInfo, setSyncInfo] = useState<{
+    mode: 'postgres' | 'redis' | 'local';
+    cloudConnected: boolean;
+    isVercel: boolean;
+  } | null>(null);
+  const [syncingNow, setSyncingNow] = useState(false);
+
+  const fetchSyncStatus = async () => {
+    try {
+      const res = await fetch('/api/sync', { cache: 'no-store' });
+      const json = await res.json();
+      if (json.success) {
+        setSyncInfo({
+          mode: json.mode,
+          cloudConnected: json.cloudConnected,
+          isVercel: json.isVercel
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    fetchSyncStatus();
+  }, []);
+
+  const handlePushLocalToCloud = async () => {
+    try {
+      setSyncingNow(true);
+      const res = await fetch('/api/sync', { method: 'POST' });
+      const json = await res.json();
+      if (!json.success) {
+        showToast(json.error || 'Could not push local data to cloud.');
+        return;
+      }
+      showToast(
+        `Synced ${json.schoolsSynced} school(s), ${json.studentsSynced} student(s) & ${json.photosSynced} photo(s) to Cloud!`
+      );
+      await fetchSyncStatus();
+    } catch {
+      showToast('Failed to sync local data to cloud.');
+    } finally {
+      setSyncingNow(false);
+    }
+  };
 
   const handleDownloadXlsx = () => {
     const schoolId = activeSchool?.id || '';
@@ -176,10 +222,47 @@ export function BackupModule() {
   return (
     <div className="space-y-6">
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-900">Backup & Data Export (.XLSX / .CSV)</h2>
+        <h2 className="text-lg font-bold text-slate-900">Backup, Cloud Sync & Data Export (.XLSX / .CSV)</h2>
         <p className="text-xs text-slate-500">
-          Download complete Excel backups, export individual CSV spreadsheets, or restore saved backups
+          Sync live data between your PC &amp; Vercel, download Excel backups, export CSV files, or restore saved backups
         </p>
+      </div>
+
+      {/* Live Cloud Sync Status Card (PC <-> Vercel) */}
+      <div
+        className={`rounded-2xl p-5 border-2 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+          syncInfo?.cloudConnected
+            ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
+            : 'bg-amber-50 border-amber-300 text-amber-950'
+        }`}
+      >
+        <div className="space-y-1">
+          <div className="flex items-center space-x-2 text-xs font-extrabold uppercase tracking-wider">
+            <Cloud className={`w-4 h-4 ${syncInfo?.cloudConnected ? 'text-indigo-700' : 'text-amber-700'}`} />
+            <span>
+              {syncInfo?.cloudConnected
+                ? `Live Cloud Sync Active (${syncInfo.mode === 'postgres' ? 'PostgreSQL / Neon' : 'Upstash Redis / KV'})`
+                : 'Local PC Storage Mode (Cloud Database Not Connected Yet)'}
+            </span>
+          </div>
+          <p className="text-xs font-medium opacity-90 max-w-2xl">
+            {syncInfo?.cloudConnected
+              ? 'Every school, student, marks, fee receipt, TC, photo, and login change auto-saves to your shared cloud database so both your PC and live Vercel website stay synced in real time.'
+              : 'To sync changes automatically between your PC and Vercel, connect Upstash Redis or Neon Postgres in Vercel Storage and copy the keys into .env.local on your PC.'}
+          </p>
+        </div>
+
+        {syncInfo?.cloudConnected && !syncInfo.isVercel && (
+          <button
+            type="button"
+            disabled={syncingNow}
+            onClick={handlePushLocalToCloud}
+            className="px-4 py-2.5 bg-indigo-700 hover:bg-indigo-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-sm flex items-center space-x-1.5 shrink-0"
+          >
+            {syncingNow ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+            <span>{syncingNow ? 'Syncing...' : 'Push Local PC Data -> Cloud'}</span>
+          </button>
+        )}
       </div>
 
       {/* Primary XLSX Backup Card */}
