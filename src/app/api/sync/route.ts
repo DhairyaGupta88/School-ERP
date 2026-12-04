@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getStorageMode, isCloudEnabled, cloudSet } from '@/lib/cloudStore';
+import { getStorageMode, isCloudEnabled, cloudSet, resolveCloudConfig, listDetectedDbEnvKeys } from '@/lib/cloudStore';
 import { getCurrentSessionUser, readLocalUsersSync, readUsers, writeUsers } from '@/lib/auth';
 import { readDb, readLocalDbSync, replaceDb, syncLocalUploadsToCloud } from '@/lib/db';
 
@@ -10,13 +10,15 @@ export async function GET() {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const mode = getStorageMode();
+    const cfg = resolveCloudConfig();
     const db = await readDb();
     const users = await readUsers();
 
     return NextResponse.json({
       success: true,
-      mode,
+      mode: cfg.mode,
+      matchedEnvKey: cfg.matchedEnvKey,
+      detectedKeys: listDetectedDbEnvKeys(),
       cloudConnected: isCloudEnabled(),
       isVercel: Boolean(process.env.VERCEL),
       schoolsCount: db.schools.length,

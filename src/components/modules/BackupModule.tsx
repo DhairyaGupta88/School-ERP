@@ -11,6 +11,8 @@ export function BackupModule() {
     mode: 'postgres' | 'redis' | 'local';
     cloudConnected: boolean;
     isVercel: boolean;
+    matchedEnvKey?: string | null;
+    detectedKeys?: string[];
   } | null>(null);
   const [syncingNow, setSyncingNow] = useState(false);
 
@@ -22,7 +24,9 @@ export function BackupModule() {
         setSyncInfo({
           mode: json.mode,
           cloudConnected: json.cloudConnected,
-          isVercel: json.isVercel
+          isVercel: json.isVercel,
+          matchedEnvKey: json.matchedEnvKey,
+          detectedKeys: json.detectedKeys || []
         });
       }
     } catch {
@@ -237,19 +241,28 @@ export function BackupModule() {
         }`}
       >
         <div className="space-y-1">
-          <div className="flex items-center space-x-2 text-xs font-extrabold uppercase tracking-wider">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-wider">
             <Cloud className={`w-4 h-4 ${syncInfo?.cloudConnected ? 'text-indigo-700' : 'text-amber-700'}`} />
             <span>
               {syncInfo?.cloudConnected
                 ? `Live Cloud Sync Active (${syncInfo.mode === 'postgres' ? 'PostgreSQL / Neon' : 'Upstash Redis / KV'})`
-                : 'Local PC Storage Mode (Cloud Database Not Connected Yet)'}
+                : syncInfo?.isVercel
+                ? 'Vercel Temporary Mode (/tmp — Cloud Database Env Vars Not Active Yet)'
+                : 'Local PC Storage Mode (.env.local Cloud Keys Not Set)'}
             </span>
           </div>
           <p className="text-xs font-medium opacity-90 max-w-2xl">
             {syncInfo?.cloudConnected
-              ? 'Every school, student, marks, fee receipt, TC, photo, and login change auto-saves to your shared cloud database so both your PC and live Vercel website stay synced in real time.'
-              : 'To sync changes automatically between your PC and Vercel, connect Upstash Redis or Neon Postgres in Vercel Storage and copy the keys into .env.local on your PC.'}
+              ? `Connected via ${syncInfo.matchedEnvKey || 'Cloud DB'}. Every school, student, marks, fee receipt, TC, photo, and login change auto-saves to your shared cloud database across PC and Vercel.`
+              : syncInfo?.isVercel
+              ? 'Running on Vercel without active database environment variables yet. In Vercel -> Storage, make sure your Neon / Upstash store is connected to this project, then click Deployments -> ... -> Redeploy.'
+              : 'You are viewing Local PC storage (data/school.db.json). To sync with Vercel, copy DATABASE_URL (or KV_REST_API_URL + KV_REST_API_TOKEN) from Vercel Settings -> Environment Variables into .env.local on your PC and restart the app.'}
           </p>
+          {!syncInfo?.cloudConnected && syncInfo?.detectedKeys && syncInfo.detectedKeys.length > 0 && (
+            <p className="text-[11px] font-mono font-bold text-amber-900">
+              Detected env key(s): {syncInfo.detectedKeys.join(', ')}
+            </p>
+          )}
         </div>
 
         {syncInfo?.cloudConnected && !syncInfo.isVercel && (
