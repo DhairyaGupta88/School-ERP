@@ -34,7 +34,7 @@ export function resolveCloudConfig(): {
   for (const [key, val] of Object.entries(process.env)) {
     if (
       val &&
-      /(_DATABASE_URL|_POSTGRES_URL|_POSTGRES_PRISMA_URL|_DATABASE_URL_UNPOOLED)$/i.test(key) &&
+      /(_DATABASE_URL|_POSTGRES_URL|_POSTGRES_PRISMA_URL|_DATABASE_URL_UNPOOLED|_URL)$/i.test(key) &&
       /^postgres(ql)?:\/\//i.test(val)
     ) {
       return { mode: 'postgres', postgresUrl: val, redisUrl: '', redisToken: '', matchedEnvKey: key };
