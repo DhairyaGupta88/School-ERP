@@ -1,0 +1,1331 @@
+'use client';
+
+import React, { useState } from 'react';
+import { useErp } from '@/context/ErpContext';
+import { FeeRecord, Student, ClassFeeSetting } from '@/types/erp';
+import {
+  Plus,
+  Search,
+  Download,
+  Receipt,
+  Printer,
+  Trash2,
+  Edit2,
+  X,
+  Settings2,
+  Users,
+  CheckCircle2,
+  Percent,
+  IndianRupee,
+  MessageSquare,
+  User
+} from 'lucide-react';
+import { getClassColor, getSectionBadgeColor } from '@/lib/colors';
+
+export function FeesModule() {
+  const {
+    activeSchool,
+    schoolClasses,
+    schoolFeeSettings,
+    schoolStudents,
+    schoolFees,
+    saveFeeSetting,
+    deleteFeeSetting,
+    getEffectiveFeeForStudent,
+    addFeeRecord,
+    updateFeeRecord,
+    deleteFeeRecord,
+    showToast
+  } = useErp();
+
+  const currency = activeSchool?.currencySymbol || '₹';
+
+  const [activeTab, setActiveTab] = useState<'students' | 'receipts' | 'settings'>('students');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterClass, setFilterClass] = useState('All');
+  const [filterSection, setFilterSection] = useState('All');
+  const [filterStatus, setFilterStatus] = useState('All');
+
+  // Collect / Edit Receipt Modal
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [editingFee, setEditingFee] = useState<FeeRecord | null>(null);
+  const [printFee, setPrintFee] = useState<FeeRecord | null>(null);
+
+  const [receiptForm, setReceiptForm] = useState({
+    studentId: '',
+    receiptNo: '',
+    feeType: 'Tuition Fee',
+    totalAmount: 0,
+    discountType: 'amount' as 'amount' | 'percent',
+    discountValue: 0,
+    paidAmount: 0,
+    paymentDate: new Date().toISOString().split('T')[0],
+    paymentMode: 'Cash' as FeeRecord['paymentMode'],
+    remarks: ''
+  });
+
+  // Class & Section Fee Setting Form
+  const [settingForm, setSettingForm] = useState({
+    className: schoolClasses[0]?.name || '',
+    section: 'ALL',
+    feeTitle: 'Annual Academic Fee',
+    totalFee: 0,
+    discountType: 'amount' as 'amount' | 'percent',
+    discountValue: 0,
+    remarks: ''
+  });
+
+  const filterClassObj = schoolClasses.find(c => c.name === filterClass);
+  const filterSections = filterClassObj?.sections || [];
+
+  const settingClassObj = schoolClasses.find(c => c.name === settingForm.className);
+  const settingSections = settingClassObj?.sections || [];
+
+  // Helper: compute student's full fee summary across all receipts + class/section fee setting
+  const getStudentFeeSummary = (student: Student) => {
+    const receipts = schoolFees.filter(f => f.studentId === student.id);
+    const totalPaid = receipts.reduce((sum, r) => sum + (r.paidAmount || 0), 0);
+    const effective = getEffectiveFeeForStudent(student.className, student.section);
+
+    // Determine total fee & discount: if class setting exists use it; else if receipts exist use latest receipt's total/discount
+    const latestReceipt = receipts[0];
+    const totalFee = effective
+      ? effective.totalFee
+      : latestReceipt?.totalAmount || 0;
+    const discountAmount = effective
+      ? effective.discountAmount
+      : latestReceipt?.discountAmount || 0;
+    const netPayable = Math.max(0, totalFee - discountAmount);
+    const balance = Math.max(0, netPayable - totalPaid);
+
+    let status: 'Paid' | 'Partial' | 'Pending' | 'Not Set' = 'Not Set';
+    if (netPayable === 0 && totalPaid === 0) {
+      status = 'Not Set';
+    } else if (totalPaid >= netPayable && netPayable > 0) {
+      status = 'Paid';
+    } else if (totalPaid > 0) {
+      status = 'Partial';
+    } else {
+      status = 'Pending';
+    }
+
+    const latestRemark = latestReceipt?.remarks || student.remarks || effective?.remarks || '';
+
+    return {
+      receipts,
+      latestReceipt,
+      totalFee,
+      discountAmount,
+      netPayable,
+      totalPaid,
+      balance,
+      status,
+      latestRemark,
+      feeTitle: effective?.feeTitle || latestReceipt?.feeType || 'Tuition Fee'
+    };
+  };
+
+  // Filtered Students for All-Students Ledger
+  const filteredStudentRows = schoolStudents
+    .map(student => ({ student, summary: getStudentFeeSummary(student) }))
+    .filter(({ student, summary }) => {
+      const matchClass = filterClass === 'All' || student.className === filterClass;
+      const matchSec = filterSection === 'All' || student.section === filterSection;
+      const matchStatus = filterStatus === 'All' || summary.status === filterStatus;
+      const q = searchQuery.toLowerCase().trim();
+      const matchSearch =
+        !q ||
+        student.name.toLowerCase().includes(q) ||
+        student.admissionNo.toLowerCase().includes(q) ||
+        student.receiptNo.toLowerCase().includes(q) ||
+        student.mobile1.toLowerCase().includes(q) ||
+        (summary.latestReceipt?.receiptNo || '').toLowerCase().includes(q) ||
+        summary.latestRemark.toLowerCase().includes(q);
+      return matchClass && matchSec && matchStatus && matchSearch;
+    });
+
+  // Filtered Receipts for Receipts History
+  const filteredReceipts = schoolFees.filter(f => {
+    const matchClass = filterClass === 'All' || f.className === filterClass;
+    const matchSec = filterSection === 'All' || f.section === filterSection;
+    const matchStatus = filterStatus === 'All' || f.status === filterStatus;
+    const q = searchQuery.toLowerCase().trim();
+    const matchSearch =
+      !q ||
+      f.studentName.toLowerCase().includes(q) ||
+      f.receiptNo.toLowerCase().includes(q) ||
+      f.admissionNo.toLowerCase().includes(q) ||
+      (f.remarks || '').toLowerCase().includes(q);
+    return matchClass && matchSec && matchStatus && matchSearch;
+  });
+
+  // Overall Totals
+  const totalCollectedAll = schoolFees.reduce((sum, f) => sum + f.paidAmount, 0);
+  const totalDiscountAll = schoolFees.reduce((sum, f) => sum + (f.discountAmount || 0), 0);
+  const totalExpectedFromStudents = filteredStudentRows.reduce((sum, r) => sum + r.summary.netPayable, 0);
+  const totalBalanceAll = filteredStudentRows.reduce((sum, r) => sum + r.summary.balance, 0);
+
+  // Open Collect Modal for a specific student (or first student)
+  const openCollectForStudent = (student?: Student) => {
+    setEditingFee(null);
+    const target = student || schoolStudents[0];
+    if (!target) {
+      showToast('Please add at least one student first.');
+      return;
+    }
+
+    const summary = getStudentFeeSummary(target);
+    const nextRecNo =
+      target.receiptNo && summary.receipts.length === 0
+        ? target.receiptNo
+        : `REC-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const suggestedPay = summary.balance > 0 ? summary.balance : summary.netPayable;
+
+    setReceiptForm({
+      studentId: target.id,
+      receiptNo: nextRecNo,
+      feeType: summary.feeTitle || 'Tuition Fee',
+      totalAmount: summary.totalFee,
+      discountType: 'amount',
+      discountValue: summary.discountAmount,
+      paidAmount: suggestedPay,
+      paymentDate: new Date().toISOString().split('T')[0],
+      paymentMode: 'Cash',
+      remarks: ''
+    });
+    setShowReceiptModal(true);
+  };
+
+  const openEditReceipt = (fee: FeeRecord) => {
+    setEditingFee(fee);
+    setReceiptForm({
+      studentId: fee.studentId,
+      receiptNo: fee.receiptNo,
+      feeType: fee.feeType,
+      totalAmount: fee.totalAmount,
+      discountType: 'amount',
+      discountValue: fee.discountAmount || 0,
+      paidAmount: fee.paidAmount,
+      paymentDate: fee.paymentDate,
+      paymentMode: fee.paymentMode,
+      remarks: fee.remarks || ''
+    });
+    setShowReceiptModal(true);
+  };
+
+  const handleSelectStudentInModal = (studentId: string) => {
+    const target = schoolStudents.find(s => s.id === studentId);
+    if (!target) return;
+    const summary = getStudentFeeSummary(target);
+    setReceiptForm(prev => ({
+      ...prev,
+      studentId,
+      feeType: summary.feeTitle || prev.feeType,
+      totalAmount: summary.totalFee,
+      discountType: 'amount',
+      discountValue: summary.discountAmount,
+      paidAmount: summary.balance > 0 ? summary.balance : summary.netPayable
+    }));
+  };
+
+  // Live calculation in Receipt Modal
+  const computedDiscount =
+    receiptForm.discountType === 'percent'
+      ? Math.round((Number(receiptForm.totalAmount || 0) * Number(receiptForm.discountValue || 0)) / 100)
+      : Number(receiptForm.discountValue || 0);
+  const computedNet = Math.max(0, Number(receiptForm.totalAmount || 0) - computedDiscount);
+  const computedBalance = Math.max(0, computedNet - Number(receiptForm.paidAmount || 0));
+
+  const handleSaveReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const stu = schoolStudents.find(s => s.id === receiptForm.studentId);
+    if (!stu) {
+      showToast('Please select a student.');
+      return;
+    }
+
+    const total = Number(receiptForm.totalAmount) || 0;
+    const paid = Number(receiptForm.paidAmount) || 0;
+    const status: FeeRecord['status'] =
+      paid >= computedNet && computedNet > 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Pending';
+
+    if (editingFee) {
+      await updateFeeRecord(editingFee.id, {
+        receiptNo: receiptForm.receiptNo.trim() || editingFee.receiptNo,
+        studentId: stu.id,
+        studentName: stu.name,
+        admissionNo: stu.admissionNo,
+        className: stu.className,
+        section: stu.section,
+        feeType: receiptForm.feeType,
+        totalAmount: total,
+        discountAmount: computedDiscount,
+        netAmount: computedNet,
+        paidAmount: paid,
+        status,
+        paymentDate: receiptForm.paymentDate,
+        paymentMode: receiptForm.paymentMode,
+        remarks: receiptForm.remarks.trim()
+      });
+    } else {
+      await addFeeRecord({
+        receiptNo: receiptForm.receiptNo.trim() || `REC-${Date.now().toString().slice(-4)}`,
+        studentId: stu.id,
+        studentName: stu.name,
+        admissionNo: stu.admissionNo,
+        className: stu.className,
+        section: stu.section,
+        feeType: receiptForm.feeType,
+        totalAmount: total,
+        discountAmount: computedDiscount,
+        netAmount: computedNet,
+        paidAmount: paid,
+        status,
+        paymentDate: receiptForm.paymentDate,
+        paymentMode: receiptForm.paymentMode,
+        remarks: receiptForm.remarks.trim()
+      });
+    }
+
+    setShowReceiptModal(false);
+  };
+
+  // Class Fee Setting Submit
+  const handleSaveFeeSetting = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingForm.className) {
+      showToast('Please select a Class first (or add Classes in Classes & Sections).');
+      return;
+    }
+
+    await saveFeeSetting({
+      className: settingForm.className,
+      section: settingForm.section || 'ALL',
+      feeTitle: settingForm.feeTitle.trim() || 'Annual Fee',
+      totalFee: Number(settingForm.totalFee) || 0,
+      discountType: settingForm.discountType,
+      discountValue: Number(settingForm.discountValue) || 0,
+      remarks: settingForm.remarks.trim()
+    });
+  };
+
+  const handleEditSetting = (fs: ClassFeeSetting) => {
+    setSettingForm({
+      className: fs.className,
+      section: fs.section,
+      feeTitle: fs.feeTitle,
+      totalFee: fs.totalFee,
+      discountType: fs.discountType,
+      discountValue: fs.discountValue,
+      remarks: fs.remarks || ''
+    });
+  };
+
+  const settingPreviewDiscount =
+    settingForm.discountType === 'percent'
+      ? Math.round((Number(settingForm.totalFee || 0) * Number(settingForm.discountValue || 0)) / 100)
+      : Number(settingForm.discountValue || 0);
+  const settingPreviewNet = Math.max(0, Number(settingForm.totalFee || 0) - settingPreviewDiscount);
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Receipt No',
+      'Date',
+      'Admission No',
+      'Student Name',
+      'Class',
+      'Section',
+      'Fee Type',
+      'Total Fee',
+      'Discount',
+      'Net Amount',
+      'Paid Amount',
+      'Balance',
+      'Mode',
+      'Status',
+      'Remarks'
+    ];
+    const esc = (v: string) => `"${(v || '').replace(/"/g, '""')}"`;
+
+    const rows = filteredReceipts.map(f =>
+      [
+        esc(f.receiptNo),
+        esc(f.paymentDate),
+        esc(f.admissionNo),
+        esc(f.studentName),
+        esc(f.className),
+        esc(f.section),
+        esc(f.feeType),
+        f.totalAmount,
+        f.discountAmount || 0,
+        f.netAmount ?? Math.max(0, f.totalAmount - (f.discountAmount || 0)),
+        f.paidAmount,
+        Math.max(0, (f.netAmount ?? f.totalAmount) - f.paidAmount),
+        esc(f.paymentMode),
+        esc(f.status),
+        esc(f.remarks || '')
+      ].join(',')
+    );
+
+    const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fees_receipts_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Fees exported to CSV.');
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Colored Header */}
+      <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white p-5 rounded-xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-bold">Flexible Fees, Custom Settings & Receipts</h2>
+          <p className="text-xs text-amber-50">
+            Access all students from every class & section, customise class/section fees & discounts, and issue flexible receipts
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3 py-2 bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-lg text-xs font-semibold flex items-center space-x-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export .CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openCollectForStudent()}
+            className="px-4 py-2 bg-white hover:bg-amber-50 text-orange-900 rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5"
+          >
+            <Plus className="w-4 h-4 text-orange-600" />
+            <span>New Fee Receipt</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Color-Coded Summary KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-gradient-to-br from-indigo-50 to-indigo-100/70 p-4 rounded-xl border border-indigo-200">
+          <span className="text-[10px] font-bold text-indigo-700 uppercase">Net Payable (Filtered)</span>
+          <div className="text-2xl font-extrabold text-indigo-950 mt-1">{currency}{totalExpectedFromStudents.toLocaleString()}</div>
+        </div>
+        <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/70 p-4 rounded-xl border border-emerald-200">
+          <span className="text-[10px] font-bold text-emerald-700 uppercase">Total Collected</span>
+          <div className="text-2xl font-extrabold text-emerald-900 mt-1">{currency}{totalCollectedAll.toLocaleString()}</div>
+        </div>
+        <div className="bg-gradient-to-br from-purple-50 to-purple-100/70 p-4 rounded-xl border border-purple-200">
+          <span className="text-[10px] font-bold text-purple-700 uppercase">Discounts Given</span>
+          <div className="text-2xl font-extrabold text-purple-900 mt-1">{currency}{totalDiscountAll.toLocaleString()}</div>
+        </div>
+        <div className="bg-gradient-to-br from-rose-50 to-rose-100/70 p-4 rounded-xl border border-rose-200">
+          <span className="text-[10px] font-bold text-rose-700 uppercase">Balance Pending</span>
+          <div className="text-2xl font-extrabold text-rose-900 mt-1">{currency}{totalBalanceAll.toLocaleString()}</div>
+        </div>
+      </div>
+
+      {/* 3 Navigation Tabs */}
+      <div className="bg-white p-1.5 rounded-xl border border-slate-200 flex flex-wrap gap-1.5 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('students')}
+          className={`flex-1 min-w-[160px] py-2.5 px-4 rounded-lg text-xs font-bold flex items-center justify-center space-x-2 transition-all ${
+            activeTab === 'students'
+              ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>All Students Fee Ledger ({schoolStudents.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('receipts')}
+          className={`flex-1 min-w-[160px] py-2.5 px-4 rounded-lg text-xs font-bold flex items-center justify-center space-x-2 transition-all ${
+            activeTab === 'receipts'
+              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Receipt className="w-4 h-4" />
+          <span>All Receipts History ({schoolFees.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('settings')}
+          className={`flex-1 min-w-[160px] py-2.5 px-4 rounded-lg text-xs font-bold flex items-center justify-center space-x-2 transition-all ${
+            activeTab === 'settings'
+              ? 'bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Settings2 className="w-4 h-4" />
+          <span>Customise Fee Settings ({schoolFeeSettings.length})</span>
+        </button>
+      </div>
+
+      {/* Filter Bar (for Students Ledger & Receipts tabs) */}
+      {activeTab !== 'settings' && (
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="flex items-center space-x-2 w-full md:w-80">
+            <Search className="w-4 h-4 text-amber-500 shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search student, adm no, receipt no, mobile, remarks..."
+              className="w-full text-xs text-slate-800 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <select
+              value={filterClass}
+              onChange={e => {
+                setFilterClass(e.target.value);
+                setFilterSection('All');
+              }}
+              className="text-xs font-semibold p-2 border border-indigo-200 rounded-lg bg-indigo-50 text-indigo-900"
+            >
+              <option value="All">All Classes</option>
+              {schoolClasses.map(c => (
+                <option key={c.id} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+
+            {filterClass !== 'All' && filterSections.length > 0 && (
+              <select
+                value={filterSection}
+                onChange={e => setFilterSection(e.target.value)}
+                className="text-xs font-semibold p-2 border border-purple-200 rounded-lg bg-purple-50 text-purple-900"
+              >
+                <option value="All">All Sections</option>
+                {filterSections.map(sec => (
+                  <option key={sec} value={sec}>Section {sec}</option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={filterStatus}
+              onChange={e => setFilterStatus(e.target.value)}
+              className="text-xs font-semibold p-2 border border-amber-200 rounded-lg bg-amber-50 text-amber-900"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Paid">Paid</option>
+              <option value="Partial">Partial</option>
+              <option value="Pending">Pending</option>
+              {activeTab === 'students' && <option value="Not Set">Not Set</option>}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1: FULL STUDENTS FEE LEDGER */}
+      {activeTab === 'students' && (
+        <div className="bg-white rounded-xl border border-slate-200 border-t-4 border-t-indigo-500 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
+                  <th className="py-3 px-4">Student</th>
+                  <th className="py-3 px-4">Class & Sec</th>
+                  <th className="py-3 px-4">Total Fee</th>
+                  <th className="py-3 px-4">Discount</th>
+                  <th className="py-3 px-4">Net Payable</th>
+                  <th className="py-3 px-4">Paid</th>
+                  <th className="py-3 px-4">Balance</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Remarks</th>
+                  <th className="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredStudentRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="py-10 text-center text-slate-400">
+                      {schoolStudents.length === 0
+                        ? 'No students found. Add students in the Students section first.'
+                        : 'No students match your selected filters.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredStudentRows.map(({ student, summary }) => {
+                    const clsColor = getClassColor(student.className);
+                    return (
+                      <tr key={student.id} className="hover:bg-indigo-50/30 transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-2.5">
+                            {student.photo ? (
+                              <img src={student.photo} alt={student.name} className="w-8 h-8 rounded-full object-cover border border-slate-200" />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                                <User className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div>
+                              <div className="font-bold text-slate-900">{student.name}</div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                Adm: {student.admissionNo || '—'} • {student.mobile1 || 'No Mobile'}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className={`px-2 py-0.5 rounded font-bold text-[11px] border ${clsColor.bg} ${clsColor.text} ${clsColor.border}`}>
+                              {student.className || '—'}
+                            </span>
+                            {student.section && (
+                              <span className={`px-2 py-0.5 rounded font-bold text-[11px] border ${getSectionBadgeColor(student.section)}`}>
+                                {student.section}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold text-slate-700">
+                          {currency}{summary.totalFee.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-purple-700 font-semibold">
+                          {summary.discountAmount > 0 ? `-${currency}${summary.discountAmount.toLocaleString()}` : '—'}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">
+                          {currency}{summary.netPayable.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-emerald-700">
+                          {currency}{summary.totalPaid.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold">
+                          <span className={summary.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}>
+                            {currency}{summary.balance.toLocaleString()}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              summary.status === 'Paid'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : summary.status === 'Partial'
+                                ? 'bg-blue-100 text-blue-800'
+                                : summary.status === 'Pending'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {summary.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          {summary.latestRemark ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] max-w-[140px] truncate">
+                              {summary.latestRemark}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openCollectForStudent(student)}
+                              className="px-2.5 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-lg text-[11px] font-bold shadow-2xs"
+                            >
+                              Collect / Receipt
+                            </button>
+                            {summary.latestReceipt && (
+                              <button
+                                type="button"
+                                onClick={() => setPrintFee(summary.latestReceipt!)}
+                                className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                                title="Print Latest Receipt"
+                              >
+                                <Printer className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: ALL RECEIPTS HISTORY */}
+      {activeTab === 'receipts' && (
+        <div className="bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-500 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
+                  <th className="py-3 px-4">Receipt No</th>
+                  <th className="py-3 px-4">Student</th>
+                  <th className="py-3 px-4">Class & Sec</th>
+                  <th className="py-3 px-4">Fee Type / Date</th>
+                  <th className="py-3 px-4">Total / Disc</th>
+                  <th className="py-3 px-4">Paid</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Remarks</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredReceipts.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-10 text-center text-slate-400">
+                      No fee receipts recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredReceipts.map(f => {
+                    const clsColor = getClassColor(f.className);
+                    return (
+                      <tr key={f.id} className="hover:bg-emerald-50/30">
+                        <td className="py-3 px-4 font-mono font-bold text-indigo-700">{f.receiptNo}</td>
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-900">{f.studentName}</div>
+                          <div className="text-[10px] font-mono text-slate-400">Adm: {f.admissionNo || '—'}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className={`px-2 py-0.5 rounded font-semibold text-[11px] border ${clsColor.bg} ${clsColor.text} ${clsColor.border}`}>
+                              {f.className || '—'}
+                            </span>
+                            {f.section && (
+                              <span className={`px-2 py-0.5 rounded font-semibold text-[11px] border ${getSectionBadgeColor(f.section)}`}>
+                                {f.section}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-800">{f.feeType}</div>
+                          <div className="text-[10px] font-mono text-slate-400">{f.paymentDate} • {f.paymentMode}</div>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px]">
+                          <div className="text-slate-800">{currency}{f.totalAmount.toLocaleString()}</div>
+                          {f.discountAmount > 0 && (
+                            <div className="text-purple-700">Disc: -{currency}{f.discountAmount.toLocaleString()}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-emerald-700">
+                          {currency}{f.paidAmount.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              f.status === 'Paid'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : f.status === 'Partial'
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {f.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          {f.remarks ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] max-w-[140px] truncate">
+                              {f.remarks}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => setPrintFee(f)}
+                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                              title="Print Receipt"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditReceipt(f)}
+                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                              title="Edit Receipt"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`Delete receipt ${f.receiptNo}?`)) {
+                                  deleteFeeRecord(f.id);
+                                }
+                              }}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                              title="Delete Receipt"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: CUSTOMISE FEE SETTINGS BY CLASS & SECTION */}
+      {activeTab === 'settings' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Left: Form */}
+          <form
+            onSubmit={handleSaveFeeSetting}
+            className="bg-white p-5 rounded-xl border border-slate-200 border-t-4 border-t-purple-600 shadow-sm space-y-4 text-xs"
+          >
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">Set Class & Section Fee</h3>
+              <p className="text-[11px] text-slate-500">
+                Configure total fee and default discount per Class & Section
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Class *</label>
+                {schoolClasses.length > 0 ? (
+                  <select
+                    required
+                    value={settingForm.className}
+                    onChange={e => setSettingForm({ ...settingForm, className: e.target.value, section: 'ALL' })}
+                    className="w-full p-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="">Select Class</option>
+                    {schoolClasses.map(c => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={settingForm.className}
+                    onChange={e => setSettingForm({ ...settingForm, className: e.target.value })}
+                    placeholder="e.g. Class 1"
+                    className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Section</label>
+                <select
+                  value={settingForm.section}
+                  onChange={e => setSettingForm({ ...settingForm, section: e.target.value })}
+                  className="w-full p-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                >
+                  <option value="ALL">All Sections</option>
+                  {settingSections.map(sec => (
+                    <option key={sec} value={sec}>Section {sec}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Fee Title / Label</label>
+              <input
+                type="text"
+                value={settingForm.feeTitle}
+                onChange={e => setSettingForm({ ...settingForm, feeTitle: e.target.value })}
+                placeholder="e.g. Annual Tuition Fee"
+                className="w-full p-2.5 border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Total Fee ({currency}) *</label>
+              <input
+                type="number"
+                min="0"
+                required
+                value={settingForm.totalFee}
+                onChange={e => setSettingForm({ ...settingForm, totalFee: Number(e.target.value) })}
+                className="w-full p-2.5 border border-slate-300 rounded-lg font-bold text-sm text-indigo-900"
+              />
+            </div>
+
+            <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
+              <label className="block font-bold text-purple-900">Discount Option</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSettingForm({ ...settingForm, discountType: 'amount' })}
+                  className={`py-1.5 rounded-lg font-semibold flex items-center justify-center space-x-1 ${
+                    settingForm.discountType === 'amount'
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-white text-purple-800 border border-purple-200'
+                  }`}
+                >
+                  <IndianRupee className="w-3 h-3" />
+                  <span>Fixed ({currency})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingForm({ ...settingForm, discountType: 'percent' })}
+                  className={`py-1.5 rounded-lg font-semibold flex items-center justify-center space-x-1 ${
+                    settingForm.discountType === 'percent'
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-white text-purple-800 border border-purple-200'
+                  }`}
+                >
+                  <Percent className="w-3 h-3" />
+                  <span>Percent (%)</span>
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0"
+                value={settingForm.discountValue}
+                onChange={e => setSettingForm({ ...settingForm, discountValue: Number(e.target.value) })}
+                placeholder={settingForm.discountType === 'percent' ? 'Discount %' : `Discount in ${currency}`}
+                className="w-full p-2 border border-purple-200 rounded-lg bg-white font-bold text-purple-900"
+              />
+              <div className="flex justify-between text-[11px] font-bold text-purple-900 pt-1">
+                <span>Net Fee After Discount:</span>
+                <span className="text-emerald-700 font-mono">{currency}{settingPreviewNet.toLocaleString()}</span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Remarks</label>
+              <input
+                type="text"
+                value={settingForm.remarks}
+                onChange={e => setSettingForm({ ...settingForm, remarks: e.target.value })}
+                placeholder="e.g. Includes books & exam fee"
+                className="w-full p-2.5 border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold shadow-sm flex items-center justify-center space-x-1.5"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Save Fee Setting</span>
+            </button>
+          </form>
+
+          {/* Right: Saved Fee Settings */}
+          <div className="lg:col-span-2 space-y-3">
+            <h3 className="font-bold text-slate-900 text-sm">Configured Class & Section Fee Rules</h3>
+            {schoolFeeSettings.length === 0 ? (
+              <div className="bg-white p-10 rounded-xl border border-dashed border-slate-300 text-center text-xs text-slate-400">
+                No custom fee rules configured yet. Use the form on the left to set Total Fee & Discount for any Class or Section.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {schoolFeeSettings.map(fs => {
+                  const clsColor = getClassColor(fs.className);
+                  const discAmt =
+                    fs.discountType === 'percent'
+                      ? Math.round((fs.totalFee * fs.discountValue) / 100)
+                      : fs.discountValue;
+                  const net = Math.max(0, fs.totalFee - discAmt);
+
+                  return (
+                    <div key={fs.id} className={`bg-white p-4 rounded-xl border border-slate-200 border-t-4 ${clsColor.accent} shadow-sm space-y-2.5 text-xs`}>
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center space-x-1.5">
+                          <span className={`px-2.5 py-0.5 rounded-lg font-bold border ${clsColor.bg} ${clsColor.text} ${clsColor.border}`}>
+                            {fs.className}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold border border-slate-200">
+                            {fs.section === 'ALL' ? 'All Sections' : `Sec ${fs.section}`}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEditSetting(fs)}
+                            className="p-1 text-indigo-600 hover:bg-indigo-50 rounded"
+                            title="Edit"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteFeeSetting(fs.id)}
+                            className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="font-semibold text-slate-800">{fs.feeTitle}</div>
+
+                      <div className="grid grid-cols-3 gap-2 p-2.5 bg-slate-50 rounded-lg font-mono text-[11px]">
+                        <div>
+                          <span className="text-[9px] text-slate-400 block font-sans">TOTAL</span>
+                          <span className="font-bold text-slate-900">{currency}{fs.totalFee.toLocaleString()}</span>
+                        </div>
+                        <div>
+                          <span className="text-[9px] text-purple-600 block font-sans">DISCOUNT</span>
+                          <span className="font-bold text-purple-700">
+                            {fs.discountValue > 0
+                              ? fs.discountType === 'percent'
+                                ? `${fs.discountValue}%`
+                                : `${currency}${fs.discountValue}`
+                              : '0'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[9px] text-emerald-600 block font-sans">NET FEE</span>
+                          <span className="font-bold text-emerald-700">{currency}{net.toLocaleString()}</span>
+                        </div>
+                      </div>
+
+                      {fs.remarks && (
+                        <div className="text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1.5 rounded-lg flex items-center space-x-1.5">
+                          <MessageSquare className="w-3 h-3 text-amber-600 shrink-0" />
+                          <span>{fs.remarks}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Flexible Collect / Edit Receipt Modal */}
+      {showReceiptModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto border border-slate-200">
+            <div className="p-5 bg-gradient-to-r from-amber-500 to-orange-600 text-white flex items-center justify-between sticky top-0 z-10">
+              <div>
+                <h3 className="font-bold text-base">
+                  {editingFee ? `Edit Receipt: ${editingFee.receiptNo}` : 'Collect Fee & Issue Flexible Receipt'}
+                </h3>
+                <p className="text-xs text-amber-100">Customise total fee, discount, paid amount & remarks freely</p>
+              </div>
+              <button type="button" onClick={() => setShowReceiptModal(false)} className="p-1 text-white/80 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {schoolStudents.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 space-y-3">
+                <p>Please add at least one student before collecting fees.</p>
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptModal(false)}
+                  className="px-4 py-2 bg-slate-200 rounded-lg font-semibold text-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveReceipt} className="p-6 space-y-3.5 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Student (All Classes & Sections) *</label>
+                  <select
+                    required
+                    value={receiptForm.studentId}
+                    onChange={e => handleSelectStudentInModal(e.target.value)}
+                    className="w-full p-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                  >
+                    {schoolStudents.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} — {s.className || 'No Class'} {s.section} (Adm: {s.admissionNo || 'N/A'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Receipt No *</label>
+                    <input
+                      type="text"
+                      required
+                      value={receiptForm.receiptNo}
+                      onChange={e => setReceiptForm({ ...receiptForm, receiptNo: e.target.value })}
+                      className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold text-indigo-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Fee Type / Head</label>
+                    <input
+                      type="text"
+                      value={receiptForm.feeType}
+                      onChange={e => setReceiptForm({ ...receiptForm, feeType: e.target.value })}
+                      placeholder="Tuition / Admission / Exam / Transport"
+                      className="w-full p-2 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                {/* Flexible Total Fee & Discount */}
+                <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-indigo-900 mb-1">Total Fee ({currency})</label>
+                      <input
+                        type="number"
+                        min="0"
+                        required
+                        value={receiptForm.totalAmount}
+                        onChange={e => setReceiptForm({ ...receiptForm, totalAmount: Number(e.target.value) })}
+                        className="w-full p-2 border border-indigo-200 rounded-lg bg-white font-bold text-slate-900"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-bold text-purple-900">Discount</label>
+                        <div className="flex rounded overflow-hidden border border-purple-300 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setReceiptForm({ ...receiptForm, discountType: 'amount' })}
+                            className={`px-1.5 py-0.5 font-bold ${receiptForm.discountType === 'amount' ? 'bg-purple-600 text-white' : 'bg-white text-purple-700'}`}
+                          >
+                            {currency}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReceiptForm({ ...receiptForm, discountType: 'percent' })}
+                            className={`px-1.5 py-0.5 font-bold ${receiptForm.discountType === 'percent' ? 'bg-purple-600 text-white' : 'bg-white text-purple-700'}`}
+                          >
+                            %
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        value={receiptForm.discountValue}
+                        onChange={e => setReceiptForm({ ...receiptForm, discountValue: Number(e.target.value) })}
+                        className="w-full p-2 border border-purple-200 rounded-lg bg-white font-bold text-purple-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs font-bold border-t border-indigo-200 pt-2">
+                    <span className="text-indigo-950">Net Payable (After {currency}{computedDiscount} Disc):</span>
+                    <span className="text-indigo-700 font-mono text-sm">{currency}{computedNet.toLocaleString()}</span>
+                  </div>
+                </div>
+
+                {/* Paid Amount with Quick Fill */}
+                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-emerald-950">Amount Paying Now ({currency}) *</label>
+                    <div className="flex space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReceiptForm({ ...receiptForm, paidAmount: computedNet })}
+                        className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold"
+                      >
+                        Full ({currency}{computedNet})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReceiptForm({ ...receiptForm, paidAmount: Math.round(computedNet / 2) })}
+                        className="px-2 py-0.5 bg-white border border-emerald-300 text-emerald-800 rounded text-[10px] font-bold"
+                      >
+                        50%
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={receiptForm.paidAmount}
+                    onChange={e => setReceiptForm({ ...receiptForm, paidAmount: Number(e.target.value) })}
+                    className="w-full p-2.5 border border-emerald-300 rounded-lg bg-white font-extrabold text-base text-emerald-700"
+                  />
+                  <div className="flex justify-between text-[11px] font-bold">
+                    <span className="text-slate-600">Remaining Balance on This Receipt:</span>
+                    <span className={computedBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}>
+                      {currency}{computedBalance.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Payment Date</label>
+                    <input
+                      type="date"
+                      value={receiptForm.paymentDate}
+                      onChange={e => setReceiptForm({ ...receiptForm, paymentDate: e.target.value })}
+                      className="w-full p-2 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Payment Mode</label>
+                    <select
+                      value={receiptForm.paymentMode}
+                      onChange={e => setReceiptForm({ ...receiptForm, paymentMode: e.target.value as FeeRecord['paymentMode'] })}
+                      className="w-full p-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="UPI / Online">UPI / Online</option>
+                      <option value="Card">Card</option>
+                      <option value="Cheque">Cheque</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Remarks */}
+                <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl">
+                  <label className="block font-bold text-amber-900 mb-1">Fee / Receipt Remarks</label>
+                  <input
+                    type="text"
+                    value={receiptForm.remarks}
+                    onChange={e => setReceiptForm({ ...receiptForm, remarks: e.target.value })}
+                    placeholder="e.g. Paid Q1 installment, sibling discount applied"
+                    className="w-full p-2 bg-white border border-amber-200 rounded-lg"
+                  />
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex justify-end space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowReceiptModal(false)}
+                    className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg font-medium hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-lg font-bold shadow-sm"
+                  >
+                    {editingFee ? 'Update & Save Receipt' : 'Save Receipt'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Printable Official Receipt Modal */}
+      {printFee && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div className="text-center border-b-2 border-indigo-900 pb-3">
+              <h3 className="font-bold text-indigo-950 text-base">{activeSchool?.name}</h3>
+              <p className="text-[11px] text-slate-500">{activeSchool?.address} • {activeSchool?.phone}</p>
+              <div className="mt-2 inline-block px-3 py-0.5 rounded bg-indigo-900 text-white font-mono text-[11px] font-bold">
+                OFFICIAL FEE RECEIPT
+              </div>
+            </div>
+
+            <div className="py-4 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Receipt No:</span>
+                <span className="font-mono font-bold text-indigo-700">{printFee.receiptNo}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Date:</span>
+                <span className="font-semibold text-slate-800">{printFee.paymentDate}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Student Name:</span>
+                <span className="font-bold text-slate-900">{printFee.studentName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Admission No / Class:</span>
+                <span className="text-slate-800">{printFee.admissionNo || '—'} ({printFee.className} {printFee.section})</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Fee Type:</span>
+                <span className="text-slate-800">{printFee.feeType}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Payment Mode:</span>
+                <span className="text-slate-800">{printFee.paymentMode}</span>
+              </div>
+
+              <div className="p-2.5 bg-slate-50 rounded-lg space-y-1 border border-slate-200 mt-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Total Fee:</span>
+                  <span className="font-mono font-semibold">{currency}{printFee.totalAmount.toLocaleString()}</span>
+                </div>
+                {printFee.discountAmount > 0 && (
+                  <div className="flex justify-between text-purple-700">
+                    <span>Discount:</span>
+                    <span className="font-mono font-semibold">-{currency}{printFee.discountAmount.toLocaleString()}</span>
+                  </div>
+                )}
+                <div className="flex justify-between font-bold text-slate-900 border-t border-slate-200 pt-1">
+                  <span>Net Payable:</span>
+                  <span className="font-mono">{currency}{(printFee.netAmount ?? printFee.totalAmount).toLocaleString()}</span>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-between text-sm font-bold">
+                <span>Amount Paid:</span>
+                <span className="text-emerald-700 font-mono">{currency}{printFee.paidAmount.toLocaleString()}</span>
+              </div>
+              {(printFee.netAmount ?? printFee.totalAmount) > printFee.paidAmount && (
+                <div className="flex justify-between text-xs font-semibold text-rose-600">
+                  <span>Remaining Balance:</span>
+                  <span>{currency}{((printFee.netAmount ?? printFee.totalAmount) - printFee.paidAmount).toLocaleString()}</span>
+                </div>
+              )}
+
+              {printFee.remarks && (
+                <div className="p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900 mt-2">
+                  <strong>Remarks:</strong> {printFee.remarks}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold flex items-center space-x-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintFee(null)}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

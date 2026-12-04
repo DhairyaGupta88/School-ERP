@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: #0f172a;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+@layer base {
+  input,
+  textarea,
+  select {
+    color: #0f172a;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748b;
+  }
+}
+
+@page {
+  size: A4 portrait;
+  margin: 7mm;
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
+  body {
+    width: 210mm;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-weight: 700 !important;
+    text-rendering: geometricPrecision;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .a4-print-sheet {
+    width: 100% !important;
+    max-width: 196mm !important;
+    min-height: 279mm !important;
+    margin: 0 auto !important;
+    padding: 6mm 7mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    border-width: 2.5px !important;
+    border-color: #1e1b4b !important;
+    border-radius: 12px !important;
+    background: #ffffff !important;
+    box-sizing: border-box !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .a4-print-sheet table {
+    border-color: #000000 !important;
+  }
+
+  .a4-print-sheet th,
+  .a4-print-sheet td {
+    border-color: #000000 !important;
+  }
+
+  img {
+    image-rendering: high-quality;
+    image-rendering: -webkit-optimize-contrast;
+  }
+}
