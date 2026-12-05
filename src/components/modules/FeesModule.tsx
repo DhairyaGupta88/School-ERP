@@ -49,6 +49,9 @@ export function FeesModule() {
 
   // Inline edits for individual student annual fee & discount in ledger
   const [feeDrafts, setFeeDrafts] = useState<Record<string, { total?: string; discount?: string }>>({});
+  // Clickable student details modal inside Fees section
+  const [detailStudentId, setDetailStudentId] = useState<string | null>(null);
+  const detailStudent = schoolStudents.find(s => s.id === detailStudentId) || null;
 
   // Collect / Edit Receipt Modal
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -628,21 +631,28 @@ export function FeesModule() {
                     return (
                       <tr key={student.id} className="hover:bg-indigo-50/30 transition-colors">
                         <td className="py-3 px-4">
-                          <div className="flex items-center space-x-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setDetailStudentId(student.id)}
+                            className="flex items-center space-x-2.5 text-left group cursor-pointer"
+                            title="Click to view full student profile & all fee details"
+                          >
                             {student.photo ? (
-                              <img src={student.photo} alt={student.name} className="w-8 h-8 rounded-full object-cover border border-slate-200" />
+                              <img src={student.photo} alt={student.name} className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0" />
                             ) : (
                               <div className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
                                 <User className="w-4 h-4" />
                               </div>
                             )}
                             <div>
-                              <div className="font-bold text-slate-900">{student.name}</div>
+                              <div className="font-bold text-indigo-950 group-hover:text-indigo-700 group-hover:underline">
+                                {student.name}
+                              </div>
                               <div className="text-[10px] font-mono text-slate-400">
                                 Adm: {student.admissionNo || '—'} • {student.mobile1 || 'No Mobile'}
                               </div>
                             </div>
-                          </div>
+                          </button>
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center space-x-1">
@@ -798,8 +808,17 @@ export function FeesModule() {
                       <tr key={f.id} className="hover:bg-emerald-50/30">
                         <td className="py-3 px-4 font-mono font-bold text-indigo-700">{f.receiptNo}</td>
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{f.studentName}</div>
-                          <div className="text-[10px] font-mono text-slate-400">Adm: {f.admissionNo || '—'}</div>
+                          <button
+                            type="button"
+                            onClick={() => setDetailStudentId(f.studentId)}
+                            className="text-left group cursor-pointer"
+                            title="Click to view full student & fee details"
+                          >
+                            <div className="font-bold text-indigo-950 group-hover:text-indigo-700 group-hover:underline">
+                              {f.studentName}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">Adm: {f.admissionNo || '—'}</div>
+                          </button>
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center space-x-1">
@@ -1121,7 +1140,7 @@ export function FeesModule() {
 
       {/* Flexible Collect / Edit Receipt Modal */}
       {showReceiptModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto border border-slate-200">
             <div className="p-5 bg-gradient-to-r from-amber-500 to-orange-600 text-white flex items-center justify-between sticky top-0 z-10">
               <div>
@@ -1352,7 +1371,7 @@ export function FeesModule() {
 
       {/* Printable Official Receipt Modal */}
       {printFee && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
             <div className="text-center border-b-2 border-indigo-900 pb-3">
               <h3 className="font-bold text-indigo-950 text-base">{activeSchool?.name}</h3>
@@ -1443,6 +1462,255 @@ export function FeesModule() {
           </div>
         </div>
       )}
+
+      {/* Full Student Profile & Fee Details Modal (when clicking Student Name) */}
+      {detailStudent && (() => {
+        const sSummary = getStudentFeeSummary(detailStudent);
+        const clsColor = getClassColor(detailStudent.className);
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto border border-slate-200">
+              {/* Top Header */}
+              <div className="p-5 bg-gradient-to-r from-indigo-900 via-blue-800 to-indigo-700 text-white flex items-center justify-between gap-4 sticky top-0 z-10">
+                <div className="flex items-center space-x-3.5">
+                  {detailStudent.photo ? (
+                    <img
+                      src={detailStudent.photo}
+                      alt={detailStudent.name}
+                      className="w-14 h-14 rounded-xl object-cover border-2 border-white/40 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-white/15 text-white flex items-center justify-center shrink-0 border border-white/25">
+                      <User className="w-7 h-7" />
+                    </div>
+                  )}
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-lg font-extrabold uppercase">{detailStudent.name}</h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          detailStudent.status === 'Active'
+                            ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-300/40'
+                            : 'bg-rose-400/20 text-rose-100 border border-rose-300/40'
+                        }`}
+                      >
+                        {detailStudent.status}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-indigo-100">
+                      <span className={`px-2 py-0.5 rounded font-bold text-[10px] border ${clsColor.bg} ${clsColor.text} ${clsColor.border}`}>
+                        {detailStudent.className || 'No Class'}
+                      </span>
+                      {detailStudent.section && (
+                        <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-white/20 text-white">
+                          Sec {detailStudent.section}
+                        </span>
+                      )}
+                      <span className="font-mono">Adm No: {detailStudent.admissionNo || '—'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center space-x-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openCollectForStudent(detailStudent)}
+                    className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg text-xs font-bold shadow-sm flex items-center space-x-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Collect / Issue Receipt</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailStudentId(null)}
+                    className="p-1.5 hover:bg-white/15 rounded-lg text-white"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-5 text-xs">
+                {/* Student Fee Summary KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Annual Fee</span>
+                    <span className="text-base font-extrabold text-slate-900 font-mono">
+                      {currency}{sSummary.totalFee.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-purple-50 border border-purple-200">
+                    <span className="text-[10px] font-bold text-purple-700 uppercase block">Discount</span>
+                    <span className="text-base font-extrabold text-purple-800 font-mono">
+                      -{currency}{sSummary.discountAmount.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                    <span className="text-[10px] font-bold text-indigo-700 uppercase block">Net Payable</span>
+                    <span className="text-base font-extrabold text-indigo-950 font-mono">
+                      {currency}{sSummary.netPayable.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <span className="text-[10px] font-bold text-emerald-700 uppercase block">Total Paid</span>
+                    <span className="text-base font-extrabold text-emerald-800 font-mono">
+                      {currency}{sSummary.totalPaid.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                    <span className="text-[10px] font-bold text-rose-700 uppercase block">Balance Due</span>
+                    <span className={`text-base font-extrabold font-mono ${sSummary.balance > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                      {currency}{sSummary.balance.toLocaleString()} ({sSummary.status})
+                    </span>
+                  </div>
+                </div>
+
+                {/* Complete Student Profile Details */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <h4 className="font-extrabold text-slate-900 uppercase text-[11px] tracking-wider border-b border-slate-200 pb-1.5">
+                    Student Complete Profile &amp; Family Details
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Father / Guardian Name</span>
+                      <span className="font-bold text-slate-900 uppercase">{detailStudent.guardianName || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Mother Name</span>
+                      <span className="font-bold text-slate-900 uppercase">{detailStudent.motherName || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Date of Birth</span>
+                      <span className="font-semibold text-slate-800">{detailStudent.dob || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Gender / Caste</span>
+                      <span className="font-semibold text-slate-800 uppercase">
+                        {detailStudent.gender || '—'} {detailStudent.caste ? `• ${detailStudent.caste}` : ''}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Mobile Number 1</span>
+                      <span className="font-mono font-bold text-slate-900">{detailStudent.mobile1 || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Mobile Number 2</span>
+                      <span className="font-mono font-semibold text-slate-800">{detailStudent.mobile2 || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Admission No / Date</span>
+                      <span className="font-mono font-semibold text-slate-800">
+                        {detailStudent.admissionNo || '—'} • {detailStudent.admissionDate || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Student Reg Receipt No</span>
+                      <span className="font-mono font-semibold text-slate-800">{detailStudent.receiptNo || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Aadhaar Number</span>
+                      <span className="font-mono font-semibold text-slate-800">{detailStudent.aadhaarNo || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">PEN Number</span>
+                      <span className="font-mono font-semibold text-slate-800">{detailStudent.penNo || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Last School</span>
+                      <span className="font-semibold text-slate-800 uppercase">{detailStudent.lastSchool || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">TC Status / No</span>
+                      <span className="font-semibold text-slate-800">{detailStudent.tc || '—'}</span>
+                    </div>
+                    <div className="col-span-2">
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Address</span>
+                      <span className="font-semibold text-slate-800">{detailStudent.address || '—'}</span>
+                    </div>
+                    <div className="col-span-2">
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">Student Remarks</span>
+                      <span className="font-semibold text-amber-900">{detailStudent.remarks || '—'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* All Fee Receipts for this Student */}
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <h4 className="font-extrabold text-slate-900 uppercase text-[11px]">
+                      Fee Receipts History ({sSummary.receipts.length})
+                    </h4>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/70 border-b border-slate-200 text-[10px] text-slate-500 uppercase font-bold">
+                          <th className="py-2.5 px-3">Receipt No</th>
+                          <th className="py-2.5 px-3">Date &amp; Mode</th>
+                          <th className="py-2.5 px-3">Fee Type</th>
+                          <th className="py-2.5 px-3">Total / Disc</th>
+                          <th className="py-2.5 px-3">Paid</th>
+                          <th className="py-2.5 px-3">Remarks</th>
+                          <th className="py-2.5 px-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sSummary.receipts.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-slate-400">
+                              No fee receipts recorded yet for this student. Click <strong>Collect / Issue Receipt</strong> above.
+                            </td>
+                          </tr>
+                        ) : (
+                          sSummary.receipts.map(r => (
+                            <tr key={r.id} className="hover:bg-indigo-50/30">
+                              <td className="py-2.5 px-3 font-mono font-bold text-indigo-700">{r.receiptNo}</td>
+                              <td className="py-2.5 px-3 font-mono text-slate-700">
+                                {r.paymentDate} • {r.paymentMode}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-800">{r.feeType}</td>
+                              <td className="py-2.5 px-3 font-mono">
+                                <span>{currency}{r.totalAmount.toLocaleString()}</span>
+                                {r.discountAmount > 0 && (
+                                  <span className="text-purple-700 ml-1">(-{currency}{r.discountAmount.toLocaleString()})</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono font-bold text-emerald-700">
+                                {currency}{r.paidAmount.toLocaleString()}
+                              </td>
+                              <td className="py-2.5 px-3 text-amber-800">{r.remarks || '—'}</td>
+                              <td className="py-2.5 px-3 text-right">
+                                <div className="flex items-center justify-end space-x-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPrintFee(r)}
+                                    className="p-1 text-emerald-600 hover:bg-emerald-50 rounded"
+                                    title="Print Receipt"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditReceipt(r)}
+                                    className="p-1 text-indigo-600 hover:bg-indigo-50 rounded"
+                                    title="Edit Receipt"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

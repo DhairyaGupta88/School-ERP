@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
   SchoolProfile,
   ClassItem,
@@ -278,7 +278,7 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const logoutAccount = async () => {
+  const logoutAccount = useCallback(async (reasonMsg?: string) => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } finally {
@@ -292,9 +292,63 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
       setAttendance([]);
       setFees([]);
       setTransferCertificates([]);
-      showToast('Signed out safely.');
+      showToast(typeof reasonMsg === 'string' && reasonMsg ? reasonMsg : 'Signed out safely.');
     }
-  };
+  }, []);
+
+  // Auto-logout after 10 minutes of user inactivity
+  const lastActivityRef = useRef<number>(0);
+  const idleWarnedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+    const IDLE_WARN_MS = 9 * 60 * 1000; // 9 minutes
+
+    lastActivityRef.current = Date.now();
+    idleWarnedRef.current = false;
+
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+      idleWarnedRef.current = false;
+    };
+
+    const checkIdle = () => {
+      const elapsed = Date.now() - lastActivityRef.current;
+      if (elapsed >= IDLE_TIMEOUT_MS) {
+        clearInterval(intervalId);
+        logoutAccount('Session logged out automatically after 10 minutes of inactivity.');
+      } else if (elapsed >= IDLE_WARN_MS && !idleWarnedRef.current) {
+        idleWarnedRef.current = true;
+        showToast('No activity detected: logging out automatically in 1 minute.');
+      }
+    };
+
+    const events: (keyof WindowEventMap)[] = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart',
+      'click'
+    ];
+    events.forEach(ev => window.addEventListener(ev, markActive, { passive: true }));
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const intervalId = setInterval(checkIdle, 15000);
+
+    return () => {
+      clearInterval(intervalId);
+      events.forEach(ev => window.removeEventListener(ev, markActive));
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [currentUser, logoutAccount]);
 
   const persistToDisk = async (partial: Partial<LocalErpDatabase>) => {
     try {
