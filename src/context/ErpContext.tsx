@@ -125,8 +125,15 @@ interface ErpContextType {
   markAllAttendance: (className: string, section: string, date: string, status: AttendanceRecord['status']) => Promise<void>;
 
   // Fee Actions
-  addFeeRecord: (fee: Omit<FeeRecord, 'id' | 'schoolId'>) => Promise<void>;
-  updateFeeRecord: (id: string, updates: Partial<FeeRecord>) => Promise<void>;
+  addFeeRecord: (
+    fee: Omit<FeeRecord, 'id' | 'schoolId'>,
+    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+  ) => Promise<void>;
+  updateFeeRecord: (
+    id: string,
+    updates: Partial<FeeRecord>,
+    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+  ) => Promise<void>;
   deleteFeeRecord: (id: string) => Promise<void>;
 
   // Transfer Certificate & Dropout Actions
@@ -847,23 +854,51 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Fees
-  const addFeeRecord = async (data: Omit<FeeRecord, 'id' | 'schoolId'>) => {
+  const addFeeRecord = async (
+    data: Omit<FeeRecord, 'id' | 'schoolId'>,
+    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+  ) => {
     if (!currentSchoolId) return;
     const newFee: FeeRecord = {
       ...data,
       id: `fee-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       schoolId: currentSchoolId
     };
-    const updated = [newFee, ...fees];
-    setFees(updated);
-    await persistToDisk({ fees: updated });
+    const updatedFees = [newFee, ...fees];
+    setFees(updatedFees);
+
+    let updatedStudents = students;
+    if (studentFeeProfile && data.studentId) {
+      updatedStudents = students.map(s =>
+        s.id === data.studentId ? { ...s, ...studentFeeProfile } : s
+      );
+      setStudents(updatedStudents);
+      await persistToDisk({ fees: updatedFees, students: updatedStudents });
+    } else {
+      await persistToDisk({ fees: updatedFees });
+    }
     showToast(`Receipt ${newFee.receiptNo} saved automatically!`);
   };
 
-  const updateFeeRecord = async (id: string, updates: Partial<FeeRecord>) => {
-    const updated = fees.map(f => (f.id === id ? { ...f, ...updates } : f));
-    setFees(updated);
-    await persistToDisk({ fees: updated });
+  const updateFeeRecord = async (
+    id: string,
+    updates: Partial<FeeRecord>,
+    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+  ) => {
+    const existing = fees.find(f => f.id === id);
+    const updatedFees = fees.map(f => (f.id === id ? { ...f, ...updates } : f));
+    setFees(updatedFees);
+
+    const targetStudentId = updates.studentId || existing?.studentId;
+    if (studentFeeProfile && targetStudentId) {
+      const updatedStudents = students.map(s =>
+        s.id === targetStudentId ? { ...s, ...studentFeeProfile } : s
+      );
+      setStudents(updatedStudents);
+      await persistToDisk({ fees: updatedFees, students: updatedStudents });
+    } else {
+      await persistToDisk({ fees: updatedFees });
+    }
     showToast('Fee receipt updated & saved!');
   };
 

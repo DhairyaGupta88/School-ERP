@@ -95,6 +95,8 @@ export interface Student {
   totalAttendance?: string; // Optional manual attendance string for report card
   attendancePresent?: string; // e.g. "47"
   attendanceTotal?: string; // e.g. "121"
+  annualFeeOverride?: number; // Custom individual Total Annual Fee override
+  feeDiscount?: number; // Custom individual Annual Fee Discount (in currency)
   admissionDate: string;
   status: 'Active' | 'Inactive';
 }

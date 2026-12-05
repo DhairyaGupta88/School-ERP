@@ -35,6 +35,7 @@ export function FeesModule() {
     addFeeRecord,
     updateFeeRecord,
     deleteFeeRecord,
+    updateStudent,
     showToast
   } = useErp();
 
@@ -45,6 +46,9 @@ export function FeesModule() {
   const [filterClass, setFilterClass] = useState('All');
   const [filterSection, setFilterSection] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
+
+  // Inline edits for individual student annual fee & discount in ledger
+  const [feeDrafts, setFeeDrafts] = useState<Record<string, { total?: string; discount?: string }>>({});
 
   // Collect / Edit Receipt Modal
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -81,20 +85,35 @@ export function FeesModule() {
   const settingClassObj = schoolClasses.find(c => c.name === settingForm.className);
   const settingSections = settingClassObj?.sections || [];
 
-  // Helper: compute student's full fee summary across all receipts + class/section fee setting
+  // Helper: compute student's full fee summary across all receipts + individual overrides + class/section setting
   const getStudentFeeSummary = (student: Student) => {
     const receipts = schoolFees.filter(f => f.studentId === student.id);
     const totalPaid = receipts.reduce((sum, r) => sum + (r.paidAmount || 0), 0);
     const effective = getEffectiveFeeForStudent(student.className, student.section);
 
-    // Determine total fee & discount: if class setting exists use it; else if receipts exist use latest receipt's total/discount
     const latestReceipt = receipts[0];
-    const totalFee = effective
-      ? effective.totalFee
-      : latestReceipt?.totalAmount || 0;
-    const discountAmount = effective
-      ? effective.discountAmount
-      : latestReceipt?.discountAmount || 0;
+    const draft = feeDrafts[student.id];
+
+    const baseTotalFee =
+      student.annualFeeOverride !== undefined
+        ? student.annualFeeOverride
+        : effective
+        ? effective.totalFee
+        : latestReceipt?.totalAmount || 0;
+
+    const receiptMaxDiscount = receipts.reduce((max, r) => Math.max(max, r.discountAmount || 0), 0);
+    const baseDiscountAmount =
+      student.feeDiscount !== undefined
+        ? student.feeDiscount
+        : receiptMaxDiscount > 0
+        ? receiptMaxDiscount
+        : effective?.discountAmount || 0;
+
+    const totalFee =
+      draft?.total !== undefined ? Math.max(0, Number(draft.total) || 0) : baseTotalFee;
+    const discountAmount =
+      draft?.discount !== undefined ? Math.max(0, Number(draft.discount) || 0) : baseDiscountAmount;
+
     const netPayable = Math.max(0, totalFee - discountAmount);
     const balance = Math.max(0, netPayable - totalPaid);
 
@@ -121,8 +140,32 @@ export function FeesModule() {
       balance,
       status,
       latestRemark,
-      feeTitle: effective?.feeTitle || latestReceipt?.feeType || 'Tuition Fee'
+      feeTitle: effective?.feeTitle || latestReceipt?.feeType || 'Annual Academic Fee'
     };
+  };
+
+  const commitInlineStudentFee = async (student: Student, field: 'total' | 'discount', rawValue: string) => {
+    const cleanNum = Math.max(0, Number(rawValue) || 0);
+    setFeeDrafts(prev => {
+      const next = { ...prev };
+      if (next[student.id]) {
+        const copy = { ...next[student.id] };
+        delete copy[field];
+        if (!copy.total && !copy.discount) delete next[student.id];
+        else next[student.id] = copy;
+      }
+      return next;
+    });
+
+    if (field === 'total') {
+      if (student.annualFeeOverride !== cleanNum) {
+        await updateStudent(student.id, { annualFeeOverride: cleanNum });
+      }
+    } else {
+      if (student.feeDiscount !== cleanNum) {
+        await updateStudent(student.id, { feeDiscount: cleanNum });
+      }
+    }
   };
 
   // Filtered Students for All-Students Ledger
@@ -161,7 +204,7 @@ export function FeesModule() {
 
   // Overall Totals
   const totalCollectedAll = schoolFees.reduce((sum, f) => sum + f.paidAmount, 0);
-  const totalDiscountAll = schoolFees.reduce((sum, f) => sum + (f.discountAmount || 0), 0);
+  const totalDiscountAll = filteredStudentRows.reduce((sum, r) => sum + r.summary.discountAmount, 0);
   const totalExpectedFromStudents = filteredStudentRows.reduce((sum, r) => sum + r.summary.netPayable, 0);
   const totalBalanceAll = filteredStudentRows.reduce((sum, r) => sum + r.summary.balance, 0);
 
@@ -230,12 +273,18 @@ export function FeesModule() {
   };
 
   // Live calculation in Receipt Modal
+  const selectedModalStudentPaidOther = schoolFees
+    .filter(f => f.studentId === receiptForm.studentId && (!editingFee || f.id !== editingFee.id))
+    .reduce((sum, f) => sum + (f.paidAmount || 0), 0);
   const computedDiscount =
     receiptForm.discountType === 'percent'
       ? Math.round((Number(receiptForm.totalAmount || 0) * Number(receiptForm.discountValue || 0)) / 100)
       : Number(receiptForm.discountValue || 0);
   const computedNet = Math.max(0, Number(receiptForm.totalAmount || 0) - computedDiscount);
-  const computedBalance = Math.max(0, computedNet - Number(receiptForm.paidAmount || 0));
+  const computedBalance = Math.max(
+    0,
+    computedNet - selectedModalStudentPaidOther - Number(receiptForm.paidAmount || 0)
+  );
 
   const handleSaveReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -245,50 +294,64 @@ export function FeesModule() {
       return;
     }
 
+    // Automatically close dialog immediately on Save click
+    setShowReceiptModal(false);
+
     const total = Number(receiptForm.totalAmount) || 0;
     const paid = Number(receiptForm.paidAmount) || 0;
+    const totalPaidAfter = selectedModalStudentPaidOther + paid;
     const status: FeeRecord['status'] =
-      paid >= computedNet && computedNet > 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Pending';
+      totalPaidAfter >= computedNet && computedNet > 0 ? 'Paid' : totalPaidAfter > 0 ? 'Partial' : 'Pending';
+
+    const studentFeeProfile = {
+      annualFeeOverride: total,
+      feeDiscount: computedDiscount
+    };
 
     if (editingFee) {
-      await updateFeeRecord(editingFee.id, {
-        receiptNo: receiptForm.receiptNo.trim() || editingFee.receiptNo,
-        studentId: stu.id,
-        studentName: stu.name,
-        admissionNo: stu.admissionNo,
-        className: stu.className,
-        section: stu.section,
-        feeType: receiptForm.feeType,
-        totalAmount: total,
-        discountAmount: computedDiscount,
-        netAmount: computedNet,
-        paidAmount: paid,
-        status,
-        paymentDate: receiptForm.paymentDate,
-        paymentMode: receiptForm.paymentMode,
-        remarks: receiptForm.remarks.trim()
-      });
+      await updateFeeRecord(
+        editingFee.id,
+        {
+          receiptNo: receiptForm.receiptNo.trim() || editingFee.receiptNo,
+          studentId: stu.id,
+          studentName: stu.name,
+          admissionNo: stu.admissionNo,
+          className: stu.className,
+          section: stu.section,
+          feeType: receiptForm.feeType,
+          totalAmount: total,
+          discountAmount: computedDiscount,
+          netAmount: computedNet,
+          paidAmount: paid,
+          status,
+          paymentDate: receiptForm.paymentDate,
+          paymentMode: receiptForm.paymentMode,
+          remarks: receiptForm.remarks.trim()
+        },
+        studentFeeProfile
+      );
     } else {
-      await addFeeRecord({
-        receiptNo: receiptForm.receiptNo.trim() || `REC-${Date.now().toString().slice(-4)}`,
-        studentId: stu.id,
-        studentName: stu.name,
-        admissionNo: stu.admissionNo,
-        className: stu.className,
-        section: stu.section,
-        feeType: receiptForm.feeType,
-        totalAmount: total,
-        discountAmount: computedDiscount,
-        netAmount: computedNet,
-        paidAmount: paid,
-        status,
-        paymentDate: receiptForm.paymentDate,
-        paymentMode: receiptForm.paymentMode,
-        remarks: receiptForm.remarks.trim()
-      });
+      await addFeeRecord(
+        {
+          receiptNo: receiptForm.receiptNo.trim() || `REC-${Date.now().toString().slice(-4)}`,
+          studentId: stu.id,
+          studentName: stu.name,
+          admissionNo: stu.admissionNo,
+          className: stu.className,
+          section: stu.section,
+          feeType: receiptForm.feeType,
+          totalAmount: total,
+          discountAmount: computedDiscount,
+          netAmount: computedNet,
+          paidAmount: paid,
+          status,
+          paymentDate: receiptForm.paymentDate,
+          paymentMode: receiptForm.paymentMode,
+          remarks: receiptForm.remarks.trim()
+        },
+        studentFeeProfile
+      );
     }
-
-    setShowReceiptModal(false);
   };
 
   // Class Fee Setting Submit
@@ -593,13 +656,51 @@ export function FeesModule() {
                             )}
                           </div>
                         </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-700">
-                          {currency}{summary.totalFee.toLocaleString()}
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className="text-[11px] font-bold text-slate-500">{currency}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={feeDrafts[student.id]?.total ?? String(summary.totalFee)}
+                              onChange={e =>
+                                setFeeDrafts(prev => ({
+                                  ...prev,
+                                  [student.id]: { ...prev[student.id], total: e.target.value }
+                                }))
+                              }
+                              onBlur={e => commitInlineStudentFee(student, 'total', e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                              }}
+                              title="Edit individual Total Annual Fee"
+                              className="w-24 px-2 py-1 border border-slate-200 rounded-md font-mono font-bold text-slate-900 bg-slate-50 focus:bg-white focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-purple-700 font-semibold">
-                          {summary.discountAmount > 0 ? `-${currency}${summary.discountAmount.toLocaleString()}` : '—'}
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className="text-[11px] font-bold text-purple-600">-{currency}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={feeDrafts[student.id]?.discount ?? String(summary.discountAmount)}
+                              onChange={e =>
+                                setFeeDrafts(prev => ({
+                                  ...prev,
+                                  [student.id]: { ...prev[student.id], discount: e.target.value }
+                                }))
+                              }
+                              onBlur={e => commitInlineStudentFee(student, 'discount', e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                              }}
+                              title="Enter individual Discount"
+                              className="w-24 px-2 py-1 border border-purple-200 rounded-md font-mono font-bold text-purple-800 bg-purple-50/60 focus:bg-white focus:border-purple-500 focus:outline-none"
+                            />
+                          </div>
                         </td>
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">
+                        <td className="py-3 px-4 font-mono font-extrabold text-indigo-950">
                           {currency}{summary.netPayable.toLocaleString()}
                         </td>
                         <td className="py-3 px-4 font-mono font-bold text-emerald-700">
@@ -1135,6 +1236,12 @@ export function FeesModule() {
                     <span className="text-indigo-950">Net Payable (After {currency}{computedDiscount} Disc):</span>
                     <span className="text-indigo-700 font-mono text-sm">{currency}{computedNet.toLocaleString()}</span>
                   </div>
+                  {selectedModalStudentPaidOther > 0 && (
+                    <div className="flex items-center justify-between text-[11px] font-bold text-emerald-800">
+                      <span>Already Paid Earlier:</span>
+                      <span className="font-mono">{currency}{selectedModalStudentPaidOther.toLocaleString()}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Paid Amount with Quick Fill */}
@@ -1144,14 +1251,24 @@ export function FeesModule() {
                     <div className="flex space-x-1.5">
                       <button
                         type="button"
-                        onClick={() => setReceiptForm({ ...receiptForm, paidAmount: computedNet })}
+                        onClick={() =>
+                          setReceiptForm({
+                            ...receiptForm,
+                            paidAmount: Math.max(0, computedNet - selectedModalStudentPaidOther)
+                          })
+                        }
                         className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold"
                       >
-                        Full ({currency}{computedNet})
+                        Full ({currency}{Math.max(0, computedNet - selectedModalStudentPaidOther)})
                       </button>
                       <button
                         type="button"
-                        onClick={() => setReceiptForm({ ...receiptForm, paidAmount: Math.round(computedNet / 2) })}
+                        onClick={() =>
+                          setReceiptForm({
+                            ...receiptForm,
+                            paidAmount: Math.round(Math.max(0, computedNet - selectedModalStudentPaidOther) / 2)
+                          })
+                        }
                         className="px-2 py-0.5 bg-white border border-emerald-300 text-emerald-800 rounded text-[10px] font-bold"
                       >
                         50%
@@ -1167,7 +1284,7 @@ export function FeesModule() {
                     className="w-full p-2.5 border border-emerald-300 rounded-lg bg-white font-extrabold text-base text-emerald-700"
                   />
                   <div className="flex justify-between text-[11px] font-bold">
-                    <span className="text-slate-600">Remaining Balance on This Receipt:</span>
+                    <span className="text-slate-600">Total Remaining Balance:</span>
                     <span className={computedBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}>
                       {currency}{computedBalance.toLocaleString()}
                     </span>
