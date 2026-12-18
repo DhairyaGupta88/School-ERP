@@ -119,6 +119,8 @@ export async function GET(req: Request) {
             'Caste': s.caste || '',
             'DOB': s.dob || '',
             'Gender': s.gender || '',
+            'Previous Session Fee': s.previousSessionFee || 0,
+            'Previous Session Fee Remark': s.previousSessionFeeRemark || '',
             'Remarks': s.remarks || '',
             'Date of Admission': s.admissionDate,
             'Status': s.status

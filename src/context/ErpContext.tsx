@@ -127,12 +127,22 @@ interface ErpContextType {
   // Fee Actions
   addFeeRecord: (
     fee: Omit<FeeRecord, 'id' | 'schoolId'>,
-    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+    studentFeeProfile?: {
+      annualFeeOverride?: number;
+      feeDiscount?: number;
+      previousSessionFee?: number;
+      previousSessionFeeRemark?: string;
+    }
   ) => Promise<void>;
   updateFeeRecord: (
     id: string,
     updates: Partial<FeeRecord>,
-    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+    studentFeeProfile?: {
+      annualFeeOverride?: number;
+      feeDiscount?: number;
+      previousSessionFee?: number;
+      previousSessionFeeRemark?: string;
+    }
   ) => Promise<void>;
   deleteFeeRecord: (id: string) => Promise<void>;
 
@@ -910,7 +920,12 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   // Fees
   const addFeeRecord = async (
     data: Omit<FeeRecord, 'id' | 'schoolId'>,
-    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+    studentFeeProfile?: {
+      annualFeeOverride?: number;
+      feeDiscount?: number;
+      previousSessionFee?: number;
+      previousSessionFeeRemark?: string;
+    }
   ) => {
     if (!currentSchoolId) return;
     const newFee: FeeRecord = {
@@ -937,7 +952,12 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
   const updateFeeRecord = async (
     id: string,
     updates: Partial<FeeRecord>,
-    studentFeeProfile?: { annualFeeOverride?: number; feeDiscount?: number }
+    studentFeeProfile?: {
+      annualFeeOverride?: number;
+      feeDiscount?: number;
+      previousSessionFee?: number;
+      previousSessionFeeRemark?: string;
+    }
   ) => {
     const existing = fees.find(f => f.id === id);
     const updatedFees = fees.map(f => (f.id === id ? { ...f, ...updates } : f));

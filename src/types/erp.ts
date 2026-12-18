@@ -97,6 +97,8 @@ export interface Student {
   attendanceTotal?: string; // e.g. "121"
   annualFeeOverride?: number; // Custom individual Total Annual Fee override
   feeDiscount?: number; // Custom individual Annual Fee Discount (in currency)
+  previousSessionFee?: number; // Carried-forward balance / previous session fee
+  previousSessionFeeRemark?: string; // Remark for previous session fee balance
   admissionDate: string;
   status: 'Active' | 'Inactive';
 }

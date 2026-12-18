@@ -18,7 +18,8 @@ import {
   Percent,
   IndianRupee,
   MessageSquare,
-  User
+  User,
+  History
 } from 'lucide-react';
 import { getClassColor, getSectionBadgeColor } from '@/lib/colors';
 
@@ -41,14 +42,16 @@ export function FeesModule() {
 
   const currency = activeSchool?.currencySymbol || '₹';
 
-  const [activeTab, setActiveTab] = useState<'students' | 'receipts' | 'settings'>('students');
+  const [activeTab, setActiveTab] = useState<'students' | 'previous' | 'receipts' | 'settings'>('students');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterClass, setFilterClass] = useState('All');
   const [filterSection, setFilterSection] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
 
-  // Inline edits for individual student annual fee & discount in ledger
-  const [feeDrafts, setFeeDrafts] = useState<Record<string, { total?: string; discount?: string }>>({});
+  // Inline edits for individual student annual fee, discount & previous session balance in ledger
+  const [feeDrafts, setFeeDrafts] = useState<
+    Record<string, { total?: string; discount?: string; prevFee?: string; prevRemark?: string }>
+  >({});
   // Clickable student details modal inside Fees section
   const [detailStudentId, setDetailStudentId] = useState<string | null>(null);
   const detailStudent = schoolStudents.find(s => s.id === detailStudentId) || null;
@@ -65,6 +68,8 @@ export function FeesModule() {
     totalAmount: 0,
     discountType: 'amount' as 'amount' | 'percent',
     discountValue: 0,
+    previousSessionFee: 0,
+    previousSessionFeeRemark: '',
     paidAmount: 0,
     paymentDate: new Date().toISOString().split('T')[0],
     paymentMode: 'Cash' as FeeRecord['paymentMode'],
@@ -116,8 +121,15 @@ export function FeesModule() {
       draft?.total !== undefined ? Math.max(0, Number(draft.total) || 0) : baseTotalFee;
     const discountAmount =
       draft?.discount !== undefined ? Math.max(0, Number(draft.discount) || 0) : baseDiscountAmount;
+    const prevSessionFee =
+      draft?.prevFee !== undefined
+        ? Math.max(0, Number(draft.prevFee) || 0)
+        : Math.max(0, student.previousSessionFee || 0);
+    const prevSessionRemark =
+      draft?.prevRemark !== undefined ? draft.prevRemark : student.previousSessionFeeRemark || '';
 
-    const netPayable = Math.max(0, totalFee - discountAmount);
+    const currentYearNet = Math.max(0, totalFee - discountAmount);
+    const netPayable = currentYearNet + prevSessionFee;
     const balance = Math.max(0, netPayable - totalPaid);
 
     let status: 'Paid' | 'Partial' | 'Pending' | 'Not Set' = 'Not Set';
@@ -131,13 +143,17 @@ export function FeesModule() {
       status = 'Pending';
     }
 
-    const latestRemark = latestReceipt?.remarks || student.remarks || effective?.remarks || '';
+    const latestRemark =
+      latestReceipt?.remarks || prevSessionRemark || student.remarks || effective?.remarks || '';
 
     return {
       receipts,
       latestReceipt,
       totalFee,
       discountAmount,
+      prevSessionFee,
+      prevSessionRemark,
+      currentYearNet,
       netPayable,
       totalPaid,
       balance,
@@ -147,26 +163,44 @@ export function FeesModule() {
     };
   };
 
-  const commitInlineStudentFee = async (student: Student, field: 'total' | 'discount', rawValue: string) => {
-    const cleanNum = Math.max(0, Number(rawValue) || 0);
+  const commitInlineStudentFee = async (
+    student: Student,
+    field: 'total' | 'discount' | 'prevFee' | 'prevRemark',
+    rawValue: string
+  ) => {
     setFeeDrafts(prev => {
       const next = { ...prev };
       if (next[student.id]) {
         const copy = { ...next[student.id] };
         delete copy[field];
-        if (!copy.total && !copy.discount) delete next[student.id];
-        else next[student.id] = copy;
+        if (!copy.total && !copy.discount && !copy.prevFee && copy.prevRemark === undefined) {
+          delete next[student.id];
+        } else {
+          next[student.id] = copy;
+        }
       }
       return next;
     });
 
     if (field === 'total') {
+      const cleanNum = Math.max(0, Number(rawValue) || 0);
       if (student.annualFeeOverride !== cleanNum) {
         await updateStudent(student.id, { annualFeeOverride: cleanNum });
       }
-    } else {
+    } else if (field === 'discount') {
+      const cleanNum = Math.max(0, Number(rawValue) || 0);
       if (student.feeDiscount !== cleanNum) {
         await updateStudent(student.id, { feeDiscount: cleanNum });
+      }
+    } else if (field === 'prevFee') {
+      const cleanNum = Math.max(0, Number(rawValue) || 0);
+      if ((student.previousSessionFee || 0) !== cleanNum) {
+        await updateStudent(student.id, { previousSessionFee: cleanNum });
+      }
+    } else {
+      const cleanText = rawValue.trim();
+      if ((student.previousSessionFeeRemark || '') !== cleanText) {
+        await updateStudent(student.id, { previousSessionFeeRemark: cleanText });
       }
     }
   };
@@ -186,7 +220,8 @@ export function FeesModule() {
         student.receiptNo.toLowerCase().includes(q) ||
         student.mobile1.toLowerCase().includes(q) ||
         (summary.latestReceipt?.receiptNo || '').toLowerCase().includes(q) ||
-        summary.latestRemark.toLowerCase().includes(q);
+        summary.latestRemark.toLowerCase().includes(q) ||
+        summary.prevSessionRemark.toLowerCase().includes(q);
       return matchClass && matchSec && matchStatus && matchSearch;
     });
 
@@ -208,6 +243,7 @@ export function FeesModule() {
   // Overall Totals
   const totalCollectedAll = schoolFees.reduce((sum, f) => sum + f.paidAmount, 0);
   const totalDiscountAll = filteredStudentRows.reduce((sum, r) => sum + r.summary.discountAmount, 0);
+  const totalPreviousSessionAll = filteredStudentRows.reduce((sum, r) => sum + r.summary.prevSessionFee, 0);
   const totalExpectedFromStudents = filteredStudentRows.reduce((sum, r) => sum + r.summary.netPayable, 0);
   const totalBalanceAll = filteredStudentRows.reduce((sum, r) => sum + r.summary.balance, 0);
 
@@ -235,6 +271,8 @@ export function FeesModule() {
       totalAmount: summary.totalFee,
       discountType: 'amount',
       discountValue: summary.discountAmount,
+      previousSessionFee: summary.prevSessionFee,
+      previousSessionFeeRemark: summary.prevSessionRemark,
       paidAmount: suggestedPay,
       paymentDate: new Date().toISOString().split('T')[0],
       paymentMode: 'Cash',
@@ -245,6 +283,7 @@ export function FeesModule() {
 
   const openEditReceipt = (fee: FeeRecord) => {
     setEditingFee(fee);
+    const stu = schoolStudents.find(s => s.id === fee.studentId);
     setReceiptForm({
       studentId: fee.studentId,
       receiptNo: fee.receiptNo,
@@ -252,6 +291,8 @@ export function FeesModule() {
       totalAmount: fee.totalAmount,
       discountType: 'amount',
       discountValue: fee.discountAmount || 0,
+      previousSessionFee: stu?.previousSessionFee || 0,
+      previousSessionFeeRemark: stu?.previousSessionFeeRemark || '',
       paidAmount: fee.paidAmount,
       paymentDate: fee.paymentDate,
       paymentMode: fee.paymentMode,
@@ -271,6 +312,8 @@ export function FeesModule() {
       totalAmount: summary.totalFee,
       discountType: 'amount',
       discountValue: summary.discountAmount,
+      previousSessionFee: summary.prevSessionFee,
+      previousSessionFeeRemark: summary.prevSessionRemark,
       paidAmount: summary.balance > 0 ? summary.balance : summary.netPayable
     }));
   };
@@ -283,7 +326,8 @@ export function FeesModule() {
     receiptForm.discountType === 'percent'
       ? Math.round((Number(receiptForm.totalAmount || 0) * Number(receiptForm.discountValue || 0)) / 100)
       : Number(receiptForm.discountValue || 0);
-  const computedNet = Math.max(0, Number(receiptForm.totalAmount || 0) - computedDiscount);
+  const computedPrevSessionFee = Math.max(0, Number(receiptForm.previousSessionFee || 0));
+  const computedNet = Math.max(0, Number(receiptForm.totalAmount || 0) - computedDiscount) + computedPrevSessionFee;
   const computedBalance = Math.max(
     0,
     computedNet - selectedModalStudentPaidOther - Number(receiptForm.paidAmount || 0)
@@ -308,7 +352,9 @@ export function FeesModule() {
 
     const studentFeeProfile = {
       annualFeeOverride: total,
-      feeDiscount: computedDiscount
+      feeDiscount: computedDiscount,
+      previousSessionFee: computedPrevSessionFee,
+      previousSessionFeeRemark: receiptForm.previousSessionFeeRemark.trim()
     };
 
     if (editingFee) {
@@ -479,10 +525,14 @@ export function FeesModule() {
       </div>
 
       {/* Color-Coded Summary KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         <div className="bg-gradient-to-br from-indigo-50 to-indigo-100/70 p-4 rounded-xl border border-indigo-200">
           <span className="text-[10px] font-bold text-indigo-700 uppercase">Net Payable (Filtered)</span>
           <div className="text-2xl font-extrabold text-indigo-950 mt-1">{currency}{totalExpectedFromStudents.toLocaleString()}</div>
+        </div>
+        <div className="bg-gradient-to-br from-amber-50 to-orange-100/70 p-4 rounded-xl border border-amber-200">
+          <span className="text-[10px] font-bold text-amber-800 uppercase">Prev. Session / Balance</span>
+          <div className="text-2xl font-extrabold text-amber-900 mt-1">{currency}{totalPreviousSessionAll.toLocaleString()}</div>
         </div>
         <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/70 p-4 rounded-xl border border-emerald-200">
           <span className="text-[10px] font-bold text-emerald-700 uppercase">Total Collected</span>
@@ -498,7 +548,7 @@ export function FeesModule() {
         </div>
       </div>
 
-      {/* 3 Navigation Tabs */}
+      {/* 4 Navigation Tabs */}
       <div className="bg-white p-1.5 rounded-xl border border-slate-200 flex flex-wrap gap-1.5 shadow-2xs">
         <button
           type="button"
@@ -511,6 +561,21 @@ export function FeesModule() {
         >
           <Users className="w-4 h-4" />
           <span>All Students Fee Ledger ({schoolStudents.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('previous')}
+          className={`flex-1 min-w-[160px] py-2.5 px-4 rounded-lg text-xs font-bold flex items-center justify-center space-x-2 transition-all ${
+            activeTab === 'previous'
+              ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          <span>
+            Balance / Prev. Session ({schoolStudents.filter(s => (s.previousSessionFee || 0) > 0).length})
+          </span>
         </button>
 
         <button
@@ -591,7 +656,7 @@ export function FeesModule() {
               <option value="Paid">Paid</option>
               <option value="Partial">Partial</option>
               <option value="Pending">Pending</option>
-              {activeTab === 'students' && <option value="Not Set">Not Set</option>}
+              {(activeTab === 'students' || activeTab === 'previous') && <option value="Not Set">Not Set</option>}
             </select>
           </div>
         </div>
@@ -608,6 +673,7 @@ export function FeesModule() {
                   <th className="py-3 px-4">Class & Sec</th>
                   <th className="py-3 px-4">Total Fee</th>
                   <th className="py-3 px-4">Discount</th>
+                  <th className="py-3 px-4">Prev. Session Bal</th>
                   <th className="py-3 px-4">Net Payable</th>
                   <th className="py-3 px-4">Paid</th>
                   <th className="py-3 px-4">Balance</th>
@@ -619,7 +685,7 @@ export function FeesModule() {
               <tbody className="divide-y divide-slate-100">
                 {filteredStudentRows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-10 text-center text-slate-400">
+                    <td colSpan={11} className="py-10 text-center text-slate-400">
                       {schoolStudents.length === 0
                         ? 'No students found. Add students in the Students section first.'
                         : 'No students match your selected filters.'}
@@ -710,6 +776,28 @@ export function FeesModule() {
                             />
                           </div>
                         </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className="text-[11px] font-bold text-amber-600">+{currency}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={feeDrafts[student.id]?.prevFee ?? String(summary.prevSessionFee)}
+                              onChange={e =>
+                                setFeeDrafts(prev => ({
+                                  ...prev,
+                                  [student.id]: { ...prev[student.id], prevFee: e.target.value }
+                                }))
+                              }
+                              onBlur={e => commitInlineStudentFee(student, 'prevFee', e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                              }}
+                              title="Edit Previous Session Balance Fee"
+                              className="w-24 px-2 py-1 border border-amber-200 rounded-md font-mono font-bold text-amber-900 bg-amber-50/60 focus:bg-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </div>
+                        </td>
                         <td className="py-3 px-4 font-mono font-extrabold text-indigo-950">
                           {currency}{summary.netPayable.toLocaleString()}
                         </td>
@@ -737,13 +825,21 @@ export function FeesModule() {
                           </span>
                         </td>
                         <td className="py-3 px-4">
-                          {summary.latestRemark ? (
-                            <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] max-w-[140px] truncate">
-                              {summary.latestRemark}
-                            </span>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
+                          <div className="flex flex-col gap-1">
+                            {summary.latestRemark ? (
+                              <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] max-w-[150px] truncate" title={summary.latestRemark}>
+                                {summary.latestRemark}
+                              </span>
+                            ) : null}
+                            {summary.prevSessionRemark ? (
+                              <span className="inline-block px-2 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-semibold max-w-[150px] truncate" title={`Prev Session: ${summary.prevSessionRemark}`}>
+                                Prev: {summary.prevSessionRemark}
+                              </span>
+                            ) : null}
+                            {!summary.latestRemark && !summary.prevSessionRemark && (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end space-x-1.5">
@@ -776,7 +872,179 @@ export function FeesModule() {
         </div>
       )}
 
-      {/* TAB 2: ALL RECEIPTS HISTORY */}
+      {/* TAB 2: BALANCE / PREVIOUS SESSION FEES */}
+      {activeTab === 'previous' && (
+        <div className="bg-white rounded-xl border border-slate-200 border-t-4 border-t-amber-500 shadow-sm overflow-hidden">
+          <div className="p-4 bg-gradient-to-r from-amber-50 via-orange-50/70 to-white border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-amber-950 flex items-center space-x-2">
+                <History className="w-4 h-4 text-amber-600" />
+                <span>Previous Session / Balance Fees with Remarks</span>
+              </h3>
+              <p className="text-[11px] text-amber-800 mt-0.5">
+                Enter carried-forward previous session dues &amp; remarks for any student — automatically added to Net Payable &amp; Total Balance Due. Changes auto-save on blur / Enter.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <div className="px-3 py-1.5 rounded-lg bg-white border border-amber-200 text-right">
+                <span className="text-[10px] font-bold text-amber-700 uppercase block">Students With Prev. Due</span>
+                <span className="text-sm font-extrabold text-amber-950">
+                  {filteredStudentRows.filter(r => r.summary.prevSessionFee > 0).length} / {filteredStudentRows.length}
+                </span>
+              </div>
+              <div className="px-3 py-1.5 rounded-lg bg-amber-100 border border-amber-300 text-right">
+                <span className="text-[10px] font-bold text-amber-800 uppercase block">Total Prev. Session Balance</span>
+                <span className="text-sm font-extrabold font-mono text-amber-950">
+                  {currency}{totalPreviousSessionAll.toLocaleString()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
+                  <th className="py-3 px-4">Student</th>
+                  <th className="py-3 px-4">Class &amp; Sec</th>
+                  <th className="py-3 px-4">Current Session Net</th>
+                  <th className="py-3 px-4">Prev. Session Fee ({currency})</th>
+                  <th className="py-3 px-4">Previous Balance Remark</th>
+                  <th className="py-3 px-4">Total Net Payable</th>
+                  <th className="py-3 px-4">Paid</th>
+                  <th className="py-3 px-4">Total Balance Due</th>
+                  <th className="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredStudentRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-10 text-center text-slate-400">
+                      {schoolStudents.length === 0
+                        ? 'No students found. Add students in the Students section first.'
+                        : 'No students match your selected filters.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredStudentRows.map(({ student, summary }) => {
+                    const clsColor = getClassColor(student.className);
+                    return (
+                      <tr
+                        key={student.id}
+                        className={`transition-colors ${
+                          summary.prevSessionFee > 0 ? 'bg-amber-50/35 hover:bg-amber-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="py-3 px-4">
+                          <button
+                            type="button"
+                            onClick={() => setDetailStudentId(student.id)}
+                            className="flex items-center space-x-2.5 text-left group cursor-pointer"
+                            title="Click to view full student profile & all fee details"
+                          >
+                            {student.photo ? (
+                              <img src={student.photo} alt={student.name} className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0" />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                                <User className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div>
+                              <div className="font-bold text-indigo-950 group-hover:text-indigo-700 group-hover:underline">
+                                {student.name}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                Adm: {student.admissionNo || '—'} • {student.mobile1 || 'No Mobile'}
+                              </div>
+                            </div>
+                          </button>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className={`px-2 py-0.5 rounded font-bold text-[11px] border ${clsColor.bg} ${clsColor.text} ${clsColor.border}`}>
+                              {student.className || '—'}
+                            </span>
+                            {student.section && (
+                              <span className={`px-2 py-0.5 rounded font-bold text-[11px] border ${getSectionBadgeColor(student.section)}`}>
+                                {student.section}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold text-slate-700">
+                          {currency}{summary.currentYearNet.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1">
+                            <span className="text-[11px] font-bold text-amber-700">{currency}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={feeDrafts[student.id]?.prevFee ?? String(summary.prevSessionFee)}
+                              onChange={e =>
+                                setFeeDrafts(prev => ({
+                                  ...prev,
+                                  [student.id]: { ...prev[student.id], prevFee: e.target.value }
+                                }))
+                              }
+                              onBlur={e => commitInlineStudentFee(student, 'prevFee', e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                              }}
+                              title="Enter Previous Session Balance Fee"
+                              className="w-28 px-2.5 py-1.5 border border-amber-300 rounded-lg font-mono font-extrabold text-amber-950 bg-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="text"
+                            value={feeDrafts[student.id]?.prevRemark ?? summary.prevSessionRemark}
+                            onChange={e =>
+                              setFeeDrafts(prev => ({
+                                ...prev,
+                                [student.id]: { ...prev[student.id], prevRemark: e.target.value }
+                              }))
+                            }
+                            onBlur={e => commitInlineStudentFee(student, 'prevRemark', e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                            }}
+                            placeholder="e.g., 2025-26 Balance / Transport due..."
+                            className="w-56 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 bg-white focus:border-amber-500 focus:outline-none"
+                          />
+                        </td>
+                        <td className="py-3 px-4 font-mono font-extrabold text-indigo-950">
+                          {currency}{summary.netPayable.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-emerald-700">
+                          {currency}{summary.totalPaid.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold">
+                          <span className={summary.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}>
+                            {currency}{summary.balance.toLocaleString()}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openCollectForStudent(student)}
+                            className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-lg text-[11px] font-bold shadow-2xs"
+                          >
+                            Collect / Pay
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: ALL RECEIPTS HISTORY */}
       {activeTab === 'receipts' && (
         <div className="bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-500 shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
@@ -1251,8 +1519,33 @@ export function FeesModule() {
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block font-bold text-amber-900 mb-1">Prev. Session Balance ({currency})</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={receiptForm.previousSessionFee}
+                        onChange={e => setReceiptForm({ ...receiptForm, previousSessionFee: Number(e.target.value) })}
+                        className="w-full p-2 border border-amber-200 rounded-lg bg-white font-bold text-amber-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-amber-900 mb-1">Prev. Balance Remark</label>
+                      <input
+                        type="text"
+                        value={receiptForm.previousSessionFeeRemark}
+                        onChange={e => setReceiptForm({ ...receiptForm, previousSessionFeeRemark: e.target.value })}
+                        placeholder="e.g., 2025-26 Balance"
+                        className="w-full p-2 border border-amber-200 rounded-lg bg-white font-medium text-slate-900"
+                      />
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between text-xs font-bold border-t border-indigo-200 pt-2">
-                    <span className="text-indigo-950">Net Payable (After {currency}{computedDiscount} Disc):</span>
+                    <span className="text-indigo-950">
+                      Net Payable ({currency}{Number(receiptForm.totalAmount || 0)} - {currency}{computedDiscount} Disc{computedPrevSessionFee > 0 ? ` + ${currency}${computedPrevSessionFee} Prev.` : ''}):
+                    </span>
                     <span className="text-indigo-700 font-mono text-sm">{currency}{computedNet.toLocaleString()}</span>
                   </div>
                   {selectedModalStudentPaidOther > 0 && (
@@ -1532,7 +1825,7 @@ export function FeesModule() {
 
               <div className="p-6 space-y-5 text-xs">
                 {/* Student Fee Summary KPI Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Annual Fee</span>
                     <span className="text-base font-extrabold text-slate-900 font-mono">
@@ -1544,6 +1837,17 @@ export function FeesModule() {
                     <span className="text-base font-extrabold text-purple-800 font-mono">
                       -{currency}{sSummary.discountAmount.toLocaleString()}
                     </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                    <span className="text-[10px] font-bold text-amber-800 uppercase block">Prev. Session Bal</span>
+                    <span className="text-base font-extrabold text-amber-900 font-mono block">
+                      +{currency}{sSummary.prevSessionFee.toLocaleString()}
+                    </span>
+                    {sSummary.prevSessionRemark && (
+                      <span className="text-[10px] text-amber-800 font-semibold block truncate mt-0.5" title={sSummary.prevSessionRemark}>
+                        {sSummary.prevSessionRemark}
+                      </span>
+                    )}
                   </div>
                   <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
                     <span className="text-[10px] font-bold text-indigo-700 uppercase block">Net Payable</span>
